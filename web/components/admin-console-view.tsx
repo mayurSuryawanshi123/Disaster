@@ -41,6 +41,8 @@ interface SimulationAlertResult {
   message: string;
   level: "low" | "moderate" | "high" | "critical";
   valid_until: string;
+  sms_preview_mr?: string;
+  sms_preview_mr_units?: number;
   stats?: {
     in_app_sent?: number;
     sms_sent?: number;
@@ -224,6 +226,12 @@ export function AdminConsoleView({
                 </div>
                 <p className="font-semibold text-red-900">{simAlert.title}</p>
                 <p className="text-red-800">{simAlert.message}</p>
+                {simAlert.sms_preview_mr && (
+                  <p className="text-red-900 bg-white/70 rounded px-2 py-1 border border-red-200 leading-relaxed">
+                    <strong>Marathi SMS ({simAlert.sms_preview_mr_units ?? simAlert.sms_preview_mr.length}/70 UTF-16 units):</strong>{" "}
+                    {simAlert.sms_preview_mr}
+                  </p>
+                )}
                 {simAlert.stats && (
                   <p className="text-red-700 pt-1">
                     In-app sent: {simAlert.stats.in_app_sent ?? 0} · SMS sent:{" "}

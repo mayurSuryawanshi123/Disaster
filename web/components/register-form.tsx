@@ -8,15 +8,19 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Button } from "@/components/ui/button";
 import { registerSchema } from "@/lib/validation";
+import { UI_PHRASES_I18N, type AlertLang } from "@/lib/i18n-alerts";
 
 export interface TalukaOption {
   id: string;
   name: string;
+  name_mr?: string | null;
   district_name: string;
+  district_name_mr?: string | null;
 }
 
 export function RegisterForm({ talukas }: { talukas: TalukaOption[] }) {
   const router = useRouter();
+  const [preferredLanguage, setPreferredLanguage] = React.useState<AlertLang>("mr");
   const [fullName, setFullName] = React.useState("");
   const [phone, setPhone] = React.useState("");
   const [talukaId, setTalukaId] = React.useState("");
@@ -25,6 +29,26 @@ export function RegisterForm({ talukas }: { talukas: TalukaOption[] }) {
   const [loading, setLoading] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
   const [success, setSuccess] = React.useState<string | null>(null);
+
+  const t = UI_PHRASES_I18N[preferredLanguage];
+
+  const groupedByDistrict = React.useMemo(() => {
+    const groups = new Map<
+      string,
+      { labelEn: string; labelMr: string; items: TalukaOption[] }
+    >();
+    for (const row of talukas) {
+      const key = row.district_name;
+      const existing = groups.get(key) || {
+        labelEn: row.district_name,
+        labelMr: row.district_name_mr || row.district_name,
+        items: [],
+      };
+      existing.items.push(row);
+      groups.set(key, existing);
+    }
+    return Array.from(groups.values());
+  }, [talukas]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -35,6 +59,7 @@ export function RegisterForm({ talukas }: { talukas: TalukaOption[] }) {
       full_name: fullName,
       phone,
       taluka_id: talukaId,
+      preferred_language: preferredLanguage,
       email,
       password,
     });
@@ -53,6 +78,7 @@ export function RegisterForm({ talukas }: { talukas: TalukaOption[] }) {
           full_name: fullName,
           phone,
           taluka_id: talukaId,
+          preferred_language: preferredLanguage,
           email,
           password,
         }),
@@ -77,7 +103,7 @@ export function RegisterForm({ talukas }: { talukas: TalukaOption[] }) {
 
   return (
     <main className="flex min-h-screen flex-col items-center justify-center bg-zinc-50 px-4 py-8">
-      <div className="w-full max-w-[400px] space-y-5">
+      <div className="w-full max-w-[420px] space-y-5">
         <div className="text-center space-y-1">
           <p className="text-sm font-semibold tracking-tight text-zinc-900">
             DisasterOps
@@ -89,10 +115,8 @@ export function RegisterForm({ talukas }: { talukas: TalukaOption[] }) {
 
         <Card>
           <CardHeader className="space-y-1">
-            <CardTitle className="text-[20px] leading-7">Create account</CardTitle>
-            <CardDescription>
-              Register to report incidents and receive Pune Division alerts
-            </CardDescription>
+            <CardTitle className="text-[20px] leading-relaxed">{t.registerTitle}</CardTitle>
+            <CardDescription className="leading-relaxed">{t.registerSubtitle}</CardDescription>
           </CardHeader>
           <CardContent>
             <form onSubmit={handleSubmit} className="space-y-4">
@@ -111,7 +135,33 @@ export function RegisterForm({ talukas }: { talukas: TalukaOption[] }) {
               )}
 
               <div className="space-y-1.5">
-                <Label htmlFor="fullName">Full Name</Label>
+                <Label htmlFor="preferredLanguage">{t.preferredLanguageLabel}</Label>
+                <div className="grid grid-cols-2 gap-2">
+                  {(
+                    [
+                      { value: "mr", label: "मराठी (Marathi)" },
+                      { value: "en", label: "English" },
+                    ] as const
+                  ).map((opt) => (
+                    <button
+                      key={opt.value}
+                      type="button"
+                      disabled={loading}
+                      onClick={() => setPreferredLanguage(opt.value)}
+                      className={`h-9 rounded-[6px] border px-3 text-xs font-medium transition-colors ${
+                        preferredLanguage === opt.value
+                          ? "border-zinc-900 bg-zinc-900 text-white"
+                          : "border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-50"
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="space-y-1.5">
+                <Label htmlFor="fullName">{t.fullNameLabel}</Label>
                 <Input
                   id="fullName"
                   type="text"
@@ -125,7 +175,7 @@ export function RegisterForm({ talukas }: { talukas: TalukaOption[] }) {
               </div>
 
               <div className="space-y-1.5">
-                <Label htmlFor="phone">Indian Mobile Number</Label>
+                <Label htmlFor="phone">{t.mobileLabel}</Label>
                 <Input
                   id="phone"
                   type="tel"
@@ -137,13 +187,13 @@ export function RegisterForm({ talukas }: { talukas: TalukaOption[] }) {
                   onChange={(e) => setPhone(e.target.value)}
                   disabled={loading}
                 />
-                <p id="phone-help" className="text-xs text-zinc-500">
-                  10-digit Indian mobile (stored as +91XXXXXXXXXX) for SMS 2FA and critical alerts.
+                <p id="phone-help" className="text-xs text-zinc-500 leading-relaxed">
+                  {t.mobileHelp}
                 </p>
               </div>
 
               <div className="space-y-1.5">
-                <Label htmlFor="talukaId">Home Taluka</Label>
+                <Label htmlFor="talukaId">{t.homeTalukaLabel}</Label>
                 <select
                   id="talukaId"
                   required
@@ -152,24 +202,30 @@ export function RegisterForm({ talukas }: { talukas: TalukaOption[] }) {
                   disabled={loading}
                   className="flex h-10 w-full rounded-[6px] border border-zinc-200 bg-white px-3 py-2 text-sm text-zinc-900 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-zinc-900 disabled:opacity-50"
                 >
-                  <option value="">Select your taluka...</option>
-                  {talukas.map((t) => (
-                    <option key={t.id} value={t.id}>
-                      {t.name} ({t.district_name})
-                    </option>
+                  <option value="">{t.selectTalukaPlaceholder}</option>
+                  {groupedByDistrict.map((group) => (
+                    <optgroup
+                      key={group.labelEn}
+                      label={preferredLanguage === "mr" ? group.labelMr : group.labelEn}
+                    >
+                      {group.items.map((item) => (
+                        <option key={item.id} value={item.id}>
+                          {preferredLanguage === "mr"
+                            ? item.name_mr || item.name
+                            : item.name}
+                        </option>
+                      ))}
+                    </optgroup>
                   ))}
                 </select>
-                <p className="text-xs text-zinc-500">
-                  Used to deliver alerts relevant to your taluka.
-                </p>
               </div>
 
               <div className="space-y-1.5">
-                <Label htmlFor="email">Email</Label>
+                <Label htmlFor="email">{t.emailLabel}</Label>
                 <Input
                   id="email"
                   type="email"
-                  placeholder="name@example.com"
+                  placeholder="citizen@example.com"
                   autoComplete="email"
                   required
                   value={email}
@@ -179,37 +235,34 @@ export function RegisterForm({ talukas }: { talukas: TalukaOption[] }) {
               </div>
 
               <div className="space-y-1.5">
-                <Label htmlFor="password">Password</Label>
+                <Label htmlFor="password">{t.passwordLabel}</Label>
                 <Input
                   id="password"
                   type="password"
-                  placeholder="••••••••"
+                  placeholder="Minimum 6 characters"
                   autoComplete="new-password"
-                  aria-describedby="password-help"
                   required
+                  minLength={6}
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   disabled={loading}
                 />
-                <p id="password-help" className="text-xs text-zinc-500">
-                  Minimum 6 characters.
-                </p>
               </div>
 
               <Button type="submit" className="w-full" disabled={loading}>
-                {loading ? "Creating account..." : "Register"}
+                {loading ? t.creatingAccountBtn : t.createAccountBtn}
               </Button>
-
-              <p className="text-center text-xs text-zinc-500 pt-1">
-                Already have an account?{" "}
-                <Link
-                  href="/login"
-                  className="font-medium text-zinc-900 underline underline-offset-4 rounded-[4px]"
-                >
-                  Sign in
-                </Link>
-              </p>
             </form>
+
+            <div className="mt-4 text-center text-xs text-zinc-500">
+              {t.alreadyHaveAccount}{" "}
+              <Link
+                href="/login"
+                className="font-medium text-zinc-900 underline underline-offset-4"
+              >
+                {t.signInLink}
+              </Link>
+            </div>
           </CardContent>
         </Card>
       </div>

@@ -26,6 +26,13 @@ import api.main as main_mod
 import api.alerts as alerts_mod
 from api.sms import SmsError, normalize_in, send_sms, send_otp_sms, send_alert_sms, validate_sms_config
 from api.alerts import process_alert_events, simulate_critical_flood, clear_simulation_data
+from api.alerts.messages import (
+    HAZARD_LABELS,
+    LEVEL_LABELS,
+    format_english_sms,
+    format_marathi_sms,
+    sms_units,
+)
 from api.ingest import aggregate_yesterday_daily_history
 from api.scripts.backtest import fetch_all_daily_history
 
@@ -345,6 +352,7 @@ def _seed_karvir_and_mulshi(db: InMemorySupabase):
         {
             "id": "taluka-karvir",
             "name": "Karvir",
+            "name_mr": "करवीर",
             "district_id": "dist-kolhapur",
             "district_name": "Kolhapur",
             "lat": 16.7,
@@ -357,6 +365,7 @@ def _seed_karvir_and_mulshi(db: InMemorySupabase):
         {
             "id": "taluka-mulshi",
             "name": "Mulshi",
+            "name_mr": "मुळशी",
             "district_id": "dist-pune",
             "district_name": "Pune",
             "lat": 18.5,
@@ -573,7 +582,45 @@ def test_4_otp_demo_vs_fast2sms_secrecy(monkeypatch, caplog):
 
 
 # ==============================================================================
-# Test 5: Critical flood alert for Karvir -> scoping & sms_alerts_enabled
+# Test 4b: Every taluka x hazard x level Marathi SMS <= 70 UTF-16 units; EN <= 160
+# ==============================================================================
+def test_4b_marathi_and_english_sms_length_all_talukas():
+    import re
+    sql = (ROOT / "supabase" / "seed" / "marathi_names.sql").read_text(encoding="utf-8")
+    assert sql.startswith("-- Proofread by a Marathi speaker before use")
+    pairs = re.findall(r"\('([^']+)',\s*'([^']+)',\s*'([^']+)'\)", sql)
+    assert len(pairs) == 58
+
+    longest_mr = (0, "", "")
+    longest_en = (0, "", "")
+    for _dist, tal_en, tal_mr in pairs:
+        for haz in HAZARD_LABELS["mr"]:
+            for lvl in LEVEL_LABELS["mr"]:
+                mr_text = format_marathi_sms(lvl, [haz], tal_mr)
+                u = sms_units(mr_text)
+                assert u <= 70, f"Exceeded 70 UTF-16 units ({u}): {mr_text}"
+                if u > longest_mr[0]:
+                    longest_mr = (u, f"{tal_en}/{haz}/{lvl}", mr_text)
+
+                en_text = format_english_sms(lvl, [haz], tal_en)
+                assert len(en_text) <= 160, f"Exceeded 160 chars ({len(en_text)}): {en_text}"
+                if len(en_text) > longest_en[0]:
+                    longest_en = (len(en_text), f"{tal_en}/{haz}/{lvl}", en_text)
+
+        multi_mr = format_marathi_sms("critical", ["flood", "landslide", "heavy_rain"], tal_mr)
+        assert sms_units(multi_mr) <= 70
+        assert "इ." in multi_mr or sms_units(multi_mr) <= 70
+
+    print(
+        f"[SMS Length Test] Longest MR: {longest_mr[0]} UTF-16 units ({longest_mr[1]}) -> {longest_mr[2]}"
+    )
+    print(
+        f"[SMS Length Test] Longest EN: {longest_en[0]} chars ({longest_en[1]}) -> {longest_en[2]}"
+    )
+
+
+# ==============================================================================
+# Test 5: Critical flood alert for Karvir -> scoping, languages & sms_alerts_enabled
 # ==============================================================================
 def test_5_critical_alert_karvir_recipient_scoping(monkeypatch):
     monkeypatch.setenv("ALERT_SMS_PROVIDER", "fast2sms")
@@ -583,12 +630,12 @@ def test_5_critical_alert_karvir_recipient_scoping(monkeypatch):
     db = InMemorySupabase()
     _seed_karvir_and_mulshi(db)
     db.tables["profiles"] = [
-        {"id": "u-karvir-both", "role": "citizen", "taluka_id": "taluka-karvir", "phone": "+919800000001", "alerts_enabled": True, "sms_alerts_enabled": True},
-        {"id": "u-karvir-no-sms", "role": "citizen", "taluka_id": "taluka-karvir", "phone": "+919800000002", "alerts_enabled": True, "sms_alerts_enabled": False},
-        {"id": "u-karvir-muted", "role": "citizen", "taluka_id": "taluka-karvir", "phone": "+919800000003", "alerts_enabled": False, "sms_alerts_enabled": True},
-        {"id": "u-mulshi-other", "role": "citizen", "taluka_id": "taluka-mulshi", "phone": "+919800000004", "alerts_enabled": True, "sms_alerts_enabled": True},
-        {"id": "u-authority-sms", "role": "authority", "taluka_id": "taluka-mulshi", "phone": "+919800000005", "alerts_enabled": True, "sms_alerts_enabled": True},
-        {"id": "u-authority-nosms", "role": "authority", "taluka_id": "taluka-mulshi", "phone": "+919800000006", "alerts_enabled": True, "sms_alerts_enabled": False},
+        {"id": "u-karvir-both", "role": "citizen", "taluka_id": "taluka-karvir", "phone": "+919800000001", "preferred_language": "mr", "alerts_enabled": True, "sms_alerts_enabled": True},
+        {"id": "u-karvir-no-sms", "role": "citizen", "taluka_id": "taluka-karvir", "phone": "+919800000002", "preferred_language": "mr", "alerts_enabled": True, "sms_alerts_enabled": False},
+        {"id": "u-karvir-muted", "role": "citizen", "taluka_id": "taluka-karvir", "phone": "+919800000003", "preferred_language": "mr", "alerts_enabled": False, "sms_alerts_enabled": True},
+        {"id": "u-mulshi-other", "role": "citizen", "taluka_id": "taluka-mulshi", "phone": "+919800000004", "preferred_language": "mr", "alerts_enabled": True, "sms_alerts_enabled": True},
+        {"id": "u-authority-sms", "role": "authority", "taluka_id": "taluka-mulshi", "phone": "+919800000005", "preferred_language": "en", "alerts_enabled": True, "sms_alerts_enabled": True},
+        {"id": "u-authority-nosms", "role": "authority", "taluka_id": "taluka-mulshi", "phone": "+919800000006", "preferred_language": "en", "alerts_enabled": True, "sms_alerts_enabled": False},
     ]
     valid_until = (datetime.now(timezone.utc) + timedelta(hours=6)).isoformat()
     db.tables["predictions"].append({
@@ -604,9 +651,14 @@ def test_5_critical_alert_karvir_recipient_scoping(monkeypatch):
 
     async def fake_send_alert(numbers, text):
         sms_calls.append((numbers, text))
-        assert len(text) <= 160
-        assert "CRITICAL" in text
-        assert "Karvir" in text
+        if numbers[0] == "9800000001":
+            assert sms_units(text) <= 70
+            assert "करवीर" in text
+            assert "पूर" in text
+        else:
+            assert len(text) <= 160
+            assert "CRITICAL" in text
+            assert "Karvir" in text
         return "req-sms-ok"
 
     with patch.object(alerts_mod, "send_alert_sms", side_effect=fake_send_alert):
@@ -795,10 +847,12 @@ def test_9_partial_sms_failure_does_not_block_other_recipients(monkeypatch):
 # Test 10: Citizen cannot read other users' notifications or phone numbers
 # ==============================================================================
 def test_10_citizen_isolation_rls_and_api_guards():
-    sql = (ROOT / "supabase" / "migrations" / "008_alerts_simple.sql").read_text(encoding="utf-8")
+    sql = (ROOT / "supabase" / "migrations" / "008_alerts.sql").read_text(encoding="utf-8")
     assert "USING (user_id = auth.uid())" in sql
     assert "REVOKE INSERT, UPDATE, DELETE ON public.notifications FROM authenticated, anon;" in sql
     assert "GRANT UPDATE (read_at, status) ON public.notifications TO authenticated;" in sql
+    assert "preferred_language" in sql
+    assert "custom_note" in sql
 
     auth_sql = (ROOT / "supabase" / "migrations" / "001_auth.sql").read_text(encoding="utf-8")
     assert "ON public.profiles" in auth_sql
@@ -919,3 +973,78 @@ def test_12_simulate_and_clear_simulation_leave_no_fake_data(monkeypatch):
     assert len(db.tables["predictions"]) == 0
     assert len(db.tables["weather_snapshots"]) == 1
     assert db.tables["weather_snapshots"][0]["id"] == "ws-real-1"
+
+
+# ==============================================================================
+# Test 13: Marathi Devanagari font stack, i18n rendering & preview UTF-16 count
+# ==============================================================================
+def test_13_marathi_rendering_and_preview_units(monkeypatch):
+    monkeypatch.setenv("ALERT_SMS_PROVIDER", "demo")
+    monkeypatch.setenv("SMS_ALLOWLIST", "")
+
+    layout_src = (ROOT / "web" / "app" / "layout.tsx").read_text(encoding="utf-8")
+    css_src = (ROOT / "web" / "app" / "globals.css").read_text(encoding="utf-8")
+    assert "Noto_Sans_Devanagari" in layout_src
+    assert "--font-devanagari" in layout_src
+    assert "--font-devanagari" in css_src
+
+    i18n_src = (ROOT / "web" / "lib" / "i18n-alerts.ts").read_text(encoding="utf-8")
+    assert "अतिगंभीर" in i18n_src
+    assert "renderLocalizedAlert" in i18n_src
+
+    bell_src = (ROOT / "web" / "components" / "notifications-bell.tsx").read_text(encoding="utf-8")
+    banner_src = (ROOT / "web" / "components" / "critical-alert-banner.tsx").read_text(encoding="utf-8")
+    alerts_view_src = (ROOT / "web" / "components" / "alerts-management-view.tsx").read_text(encoding="utf-8")
+    assert "renderLocalizedAlert" in bell_src
+    assert "renderLocalizedAlert" in banner_src
+    assert "sms_preview_mr" in alerts_view_src
+    assert "UTF-16 units" in alerts_view_src
+
+    db = InMemorySupabase()
+    _seed_karvir_and_mulshi(db)
+    db.tables["profiles"] = [
+        {"id": "auth-1", "role": "authority", "taluka_id": "taluka-karvir", "phone": "+919800000051", "preferred_language": "mr", "alerts_enabled": True, "sms_alerts_enabled": True},
+        {"id": "cit-mr", "role": "citizen", "taluka_id": "taluka-karvir", "phone": "+919800000052", "preferred_language": "mr", "alerts_enabled": True, "sms_alerts_enabled": True},
+    ]
+
+    orig_sb = alerts_mod._supabase_client
+    alerts_mod._supabase_client = db
+    try:
+        import jwt
+        auth_token = jwt.encode(
+            {"sub": "auth-1", "type": "internal_service", "exp": int((datetime.now(timezone.utc) + timedelta(minutes=5)).timestamp())},
+            os.environ["MFA_SECRET"],
+            algorithm="HS256",
+        )
+        client = TestClient(main_mod.app)
+        prev = client.post(
+            "/internal/alerts/preview",
+            headers={"X-Internal-Token": auth_token},
+            json={"disaster_type": "flood", "level": "critical", "taluka_ids": ["taluka-karvir"]},
+        )
+        assert prev.status_code == 200
+        pdata = prev.json()
+        assert pdata["total_in_app"] == 2
+        assert pdata["total_sms"] == 2
+        assert "करवीर" in pdata["sms_preview_mr"]
+        assert pdata["sms_preview_mr_units"] <= 70
+        assert len(pdata["sms_preview_en"]) <= 160
+
+        created = client.post(
+            "/internal/alerts/create",
+            headers={"X-Internal-Token": auth_token},
+            json={
+                "disaster_type": "flood",
+                "level": "critical",
+                "taluka_ids": ["taluka-karvir"],
+                "custom_note": "Evacuate low-lying wards near Panchganga.",
+                "valid_until": (datetime.now(timezone.utc) + timedelta(hours=6)).isoformat(),
+            },
+        )
+        assert created.status_code == 200
+        cdata = created.json()
+        assert cdata["alert"]["custom_note"] == "Evacuate low-lying wards near Panchganga."
+        assert "Evacuate low-lying" not in cdata["alert"]["message"]
+    finally:
+        alerts_mod._supabase_client = orig_sb
+

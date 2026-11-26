@@ -2,13 +2,16 @@
 
 import * as React from "react";
 import { createClient } from "@/lib/supabase";
+import type { AlertLang, LocalizedTalukaInfo } from "@/lib/i18n-alerts";
 
 export interface NotificationAlertSummary {
   id: string;
   disaster_type: string;
+  hazards?: string[] | null;
   level: "low" | "moderate" | "high" | "critical";
   title: string;
   message: string;
+  custom_note?: string | null;
   taluka_ids: string[];
   valid_until: string;
   status: "sent" | "cancelled";
@@ -21,6 +24,7 @@ export interface InAppNotification {
   id: string;
   alert_id: string;
   channel: "in_app" | "sms";
+  language?: AlertLang;
   status: "sent" | "skipped" | "failed" | "read";
   created_at: string;
   read_at: string | null;
@@ -30,17 +34,26 @@ export interface InAppNotification {
 export interface ActiveCriticalAlert {
   id: string;
   disaster_type: string;
+  hazards?: string[] | null;
   level: string;
   title: string;
   message: string;
+  custom_note?: string | null;
+  taluka_ids?: string[];
   valid_until: string;
   is_simulated: boolean;
 }
 
 export function useNotificationsLive(userId: string) {
+  const [preferredLanguage, setPreferredLanguage] = React.useState<AlertLang>("mr");
+  const [talukaLookup, setTalukaLookup] = React.useState<
+    Record<string, LocalizedTalukaInfo>
+  >({});
   const [notifications, setNotifications] = React.useState<InAppNotification[]>([]);
   const [unreadCount, setUnreadCount] = React.useState(0);
-  const [activeCriticalAlerts, setActiveCriticalAlerts] = React.useState<ActiveCriticalAlert[]>([]);
+  const [activeCriticalAlerts, setActiveCriticalAlerts] = React.useState<
+    ActiveCriticalAlert[]
+  >([]);
   const [loading, setLoading] = React.useState(true);
 
   const refresh = React.useCallback(async () => {
@@ -48,6 +61,12 @@ export function useNotificationsLive(userId: string) {
       const res = await fetch("/api/notifications", { cache: "no-store" });
       if (!res.ok) return;
       const data = await res.json();
+      setPreferredLanguage(data.preferred_language === "en" ? "en" : "mr");
+      setTalukaLookup(
+        data.taluka_lookup && typeof data.taluka_lookup === "object"
+          ? data.taluka_lookup
+          : {}
+      );
       setNotifications(Array.isArray(data.notifications) ? data.notifications : []);
       setUnreadCount(typeof data.unread_count === "number" ? data.unread_count : 0);
       setActiveCriticalAlerts(
@@ -131,6 +150,8 @@ export function useNotificationsLive(userId: string) {
   }, [refresh]);
 
   return {
+    preferredLanguage,
+    talukaLookup,
     notifications,
     unreadCount,
     activeCriticalAlerts,

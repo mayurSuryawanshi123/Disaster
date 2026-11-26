@@ -12,7 +12,8 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: firstIssue }, { status: 400 });
     }
 
-    const { full_name, phone, taluka_id, email, password } = parsed.data;
+    const { full_name, phone, taluka_id, preferred_language, email, password } =
+      parsed.data;
     const supabase = createServerSupabaseClient();
 
     // Verify selected taluka exists
@@ -37,6 +38,7 @@ export async function POST(request: Request) {
           full_name,
           phone,
           taluka_id,
+          preferred_language,
         },
       },
     });

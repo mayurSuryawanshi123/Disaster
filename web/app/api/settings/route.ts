@@ -11,7 +11,9 @@ export async function GET() {
 
   const { data: profile, error } = await ctx.supabase
     .from("profiles")
-    .select("id, full_name, phone, role, taluka_id, alerts_enabled, sms_alerts_enabled")
+    .select(
+      "id, full_name, phone, role, taluka_id, preferred_language, alerts_enabled, sms_alerts_enabled"
+    )
     .eq("id", ctx.userId)
     .single();
 

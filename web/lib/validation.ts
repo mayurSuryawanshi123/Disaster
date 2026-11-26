@@ -29,6 +29,9 @@ export function normalizeIndianPhone(rawInput: string): string | null {
 export const ALERT_LEVELS = ["low", "moderate", "high", "critical"] as const;
 export type AlertLevel = (typeof ALERT_LEVELS)[number];
 
+export const PREFERRED_LANGUAGES = ["mr", "en"] as const;
+export type PreferredLanguage = (typeof PREFERRED_LANGUAGES)[number];
+
 export const registerSchema = z.object({
   full_name: z
     .string()
@@ -44,12 +47,14 @@ export const registerSchema = z.object({
     )
     .transform((val) => normalizeIndianPhone(val) as string),
   taluka_id: z.string().uuid("Please select your home taluka."),
+  preferred_language: z.enum(PREFERRED_LANGUAGES).default("mr"),
   email: z.string().trim().email("Enter a valid email address."),
   password: z.string().min(6, "Password must be at least 6 characters."),
 });
 
 export const settingsSchema = z.object({
   taluka_id: z.string().uuid("Please select a valid home taluka."),
+  preferred_language: z.enum(PREFERRED_LANGUAGES).default("mr"),
   alerts_enabled: z.boolean(),
   sms_alerts_enabled: z.boolean(),
 });
@@ -60,6 +65,7 @@ export const alertPreviewSchema = z.object({
   taluka_ids: z
     .array(z.string().uuid())
     .min(1, "Select at least one taluka."),
+  valid_until: z.string().optional(),
 });
 
 export const manualAlertSchema = z.object({
@@ -68,11 +74,17 @@ export const manualAlertSchema = z.object({
   taluka_ids: z
     .array(z.string().uuid())
     .min(1, "Select at least one taluka."),
+  custom_note: z
+    .string()
+    .trim()
+    .max(200, "Custom note must be 200 characters or less.")
+    .optional()
+    .default(""),
   message: z
     .string()
     .trim()
-    .min(5, "Alert message must be at least 5 characters.")
-    .max(300, "Alert message must be 300 characters or less."),
+    .max(300, "Alert message must be 300 characters or less.")
+    .optional(),
   valid_until: z
     .string()
     .refine((val) => !Number.isNaN(Date.parse(val)), "Invalid expiry timestamp."),

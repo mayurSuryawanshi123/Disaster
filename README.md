@@ -12,15 +12,15 @@ Disaster/
 │   ├── app/                    # App Router pages & same-origin API routes
 │   ├── components/             # Shared UI, Leaflet map, alerts, notifications, forms
 │   ├── hooks/                  # Live Realtime + polling notification hooks
-│   ├── lib/                    # Auth, RBAC, Zod validation, API helpers
+│   ├── lib/                    # Auth, RBAC, Zod validation, i18n-alerts, API helpers
 │   ├── public/geo/             # Pune Division district GeoJSON boundaries
 │   ├── middleware.ts           # Server-side session, MFA cookie & RBAC checks
-│   ├── package.json            # Node 20 LTS engines + dependencies
+│   ├── package.json            # Node 26.x engines + dependencies
 │   └── .env.example            # Frontend env var template (no service keys)
 ├── api/                        # Python FastAPI service (deployed to Render)
 │   ├── main.py                 # Auth/OTP service, CORS, healthcheck, internal endpoints
 │   ├── sms.py                  # Fast2SMS bulkV2 client & Indian mobile normalization
-│   ├── alerts.py               # Alert outbox consumer, dispatch, manual alerts & simulation
+│   ├── alerts/                 # Alert outbox consumer, Marathi/English templates, simulation
 │   ├── ingest.py               # Open-Meteo weather ingestion
 │   ├── prediction/             # 6-hazard pure rule-based risk engine
 │   ├── scripts/                # History backfill, backtest & demo seed CLIs
@@ -28,8 +28,8 @@ Disaster/
 │   ├── runtime.txt             # Python 3.11 runtime pin
 │   └── .env.example            # Backend env var template
 ├── supabase/
-│   ├── migrations/             # Sequential SQL migrations (001 through 008)
-│   └── seed/                   # Demo shelters, stock & teams seed script
+│   ├── migrations/             # Sequential SQL migrations (001 through 008_alerts.sql)
+│   └── seed/                   # Marathi geography seed + demo shelters, stock & teams
 ├── .github/workflows/
 │   ├── ci.yml                  # Web lint, typecheck & build on PR / push to main
 │   └── ingest.yml              # 3-hourly scheduled weather & prediction trigger
@@ -51,8 +51,9 @@ Run the SQL files in order inside the **Supabase Dashboard → SQL Editor**:
 5. `supabase/migrations/005_predictions.sql`
 6. `supabase/migrations/006_history_helpers.sql`
 7. `supabase/migrations/007_resources.sql`
-8. `supabase/migrations/008_alerts_simple.sql`
-9. *(Optional demo data)* `supabase/seed/demo_resources.sql`
+8. `supabase/migrations/008_alerts.sql`
+9. `supabase/seed/marathi_names.sql` *(proofread by a Marathi speaker before production use)*
+10. *(Optional demo data)* `supabase/seed/demo_resources.sql`
 
 ### 2. Backend (`api/`)
 ```bash
@@ -89,6 +90,10 @@ Open `http://localhost:3000`.
   - Set `OTP_SMS_PROVIDER=fast2sms` and/or `ALERT_SMS_PROVIDER=fast2sms`.
   - If either flag is `fast2sms` and `FAST2SMS_API_KEY` is missing, the API fails at startup with a clear error.
   - In `fast2sms` mode, OTP codes are **never** returned in API responses or written to logs.
+  - **Unicode / Marathi auto-detection:** Per `docs.fast2sms.com`, Fast2SMS `bulkV2` Quick SMS (`route="q"`) automatically detects English vs. Unicode (Marathi/Devanagari) from the UTF-8 `message` payload — no extra `language` or `unicode` parameter is needed.
+- **Marathi 70 UTF-16 Code Unit Rule**:
+  - Critical alert SMS defaults to Marathi (`preferred_language = 'mr'`, English fallback `<= 160` GSM chars for `'en'`).
+  - Every Marathi SMS is strictly capped at **70 UTF-16 code units** (`sms_units(text) <= 70`) via automatic template fallback (`mr_full` → `mr_short` → `mr_min` → dropped level) so each recipient alert costs **1 Unicode SMS segment** across all 58 Pune Division talukas.
 - **Allowlist safety (`SMS_ALLOWLIST`)**:
   - Set `SMS_ALLOWLIST=9876543210,9876543211` (comma-separated 10-digit Indian numbers) during testing/demos so real SMS is sent **only** to those numbers and all other numbers are silently skipped (`skip_reason='not allowlisted'`).
   - Leave `SMS_ALLOWLIST=` empty in production to deliver to all eligible recipients.
@@ -97,8 +102,8 @@ Open `http://localhost:3000`.
 
 ## Demo Checklist (College Project Submission)
 
-1. Run `supabase/migrations/008_alerts_simple.sql` in the Supabase SQL Editor.
-2. Create **3–5 consenting test users** registered in different talukas (e.g., Karvir, Mulshi, Baramati, Satara, Pandharpur) via `/register` (selecting their home taluka and valid `+91` Indian mobile numbers).
+1. Run `supabase/migrations/008_alerts.sql` and `supabase/seed/marathi_names.sql` in the Supabase SQL Editor (and review/proofread `marathi_names.sql` with a Marathi speaker).
+2. Create **3–5 consenting test users** registered in different talukas (e.g., Karvir, Mulshi, Baramati, Satara, Pandharpur) via `/register` (selecting their home taluka, preferred language, and valid `+91` Indian mobile numbers).
 3. Keep `OTP_SMS_PROVIDER=demo` and `ALERT_SMS_PROVIDER=demo` during development and rehearsal.
 4. Before the live demo, set `FAST2SMS_API_KEY` on Render, top up Fast2SMS balance, set `SMS_ALLOWLIST` strictly to your team's 10-digit test numbers, and switch `OTP_SMS_PROVIDER=fast2sms` and `ALERT_SMS_PROVIDER=fast2sms`.
 5. Use `/admin` (or `/dashboard/admin`) → **Simulate critical flood** to demonstrate live prediction escalation, Critical banner, Realtime bell count update, and SMS delivery; click **Clear simulation** afterwards to leave zero fake rows behind.

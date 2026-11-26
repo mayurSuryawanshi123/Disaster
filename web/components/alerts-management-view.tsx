@@ -20,19 +20,24 @@ import { EmptyState } from "@/components/shared/state-views";
 import { DISASTER_TYPES, DISASTER_TYPE_LABELS, type DisasterType } from "@/lib/incidents";
 import { ALERT_LEVELS, manualAlertSchema, type AlertLevel } from "@/lib/validation";
 import { formatDateTimeIST } from "@/lib/format";
+import { formatMarathiSms, MARATHI_SMS_MAX_UNITS, smsUnits } from "@/lib/i18n-alerts";
 
 export interface AlertTalukaOption {
   id: string;
   name: string;
+  name_mr?: string | null;
   district_name: string;
+  district_name_mr?: string | null;
 }
 
 export interface AlertListItem {
   id: string;
   disaster_type: DisasterType;
+  hazards?: string[] | null;
   level: AlertLevel;
   title: string;
   message: string;
+  custom_note?: string | null;
   taluka_ids: string[];
   valid_until: string;
   status: "sent" | "cancelled";
@@ -45,6 +50,7 @@ interface PreviewResponse {
   per_taluka: Array<{
     taluka_id: string;
     taluka_name: string;
+    taluka_name_mr?: string;
     in_app_count: number;
     sms_count: number;
   }>;
@@ -54,6 +60,10 @@ interface PreviewResponse {
   total_sms: number;
   sms_provider: string;
   allowlist_active: boolean;
+  sms_preview_mr?: string;
+  sms_preview_mr_units?: number;
+  sms_preview_en?: string;
+  sms_preview_en_chars?: number;
 }
 
 function defaultValidUntilInput(): string {
@@ -72,9 +82,9 @@ export function AlertsManagementView({
   const router = useRouter();
   const [alerts, setAlerts] = React.useState<AlertListItem[]>(initialAlerts);
   const [disasterType, setDisasterType] = React.useState<DisasterType>("flood");
-  const [level, setLevel] = React.useState<AlertLevel>("high");
+  const [level, setLevel] = React.useState<AlertLevel>("critical");
   const [selectedTalukas, setSelectedTalukas] = React.useState<string[]>([]);
-  const [message, setMessage] = React.useState("");
+  const [customNote, setCustomNote] = React.useState("");
   const [validUntil, setValidUntil] = React.useState(defaultValidUntilInput);
   const [talukaSearch, setTalukaSearch] = React.useState("");
 
@@ -92,12 +102,23 @@ export function AlertsManagementView({
     [talukas]
   );
 
+  const districtGroups = React.useMemo(() => {
+    const map = new Map<string, string[]>();
+    for (const t of talukas) {
+      const list = map.get(t.district_name) || [];
+      list.push(t.id);
+      map.set(t.district_name, list);
+    }
+    return Array.from(map.entries()).map(([name, ids]) => ({ name, ids }));
+  }, [talukas]);
+
   const filteredTalukas = React.useMemo(() => {
     const q = talukaSearch.trim().toLowerCase();
     if (!q) return talukas;
     return talukas.filter(
       (t) =>
         t.name.toLowerCase().includes(q) ||
+        (t.name_mr || "").toLowerCase().includes(q) ||
         t.district_name.toLowerCase().includes(q)
     );
   }, [talukas, talukaSearch]);
@@ -109,6 +130,27 @@ export function AlertsManagementView({
     );
   };
 
+  const toggleDistrict = (districtIds: string[]) => {
+    setPreview(null);
+    setSelectedTalukas((prev) => {
+      const allSelected = districtIds.every((id) => prev.includes(id));
+      if (allSelected) {
+        return prev.filter((id) => !districtIds.includes(id));
+      }
+      return Array.from(new Set([...prev, ...districtIds]));
+    });
+  };
+
+  const firstSelectedTaluka = selectedTalukas[0]
+    ? talukaMap.get(selectedTalukas[0])
+    : undefined;
+  const liveMrSms = formatMarathiSms(
+    level,
+    [disasterType],
+    firstSelectedTaluka?.name_mr || firstSelectedTaluka?.name || "पुणे"
+  );
+  const liveMrUnits = smsUnits(liveMrSms);
+
   const handlePreview = async () => {
     setError(null);
     setSuccessMsg(null);
@@ -116,6 +158,11 @@ export function AlertsManagementView({
       setError("Select at least one taluka to preview recipients.");
       return;
     }
+
+    const parsedDate = new Date(validUntil);
+    const validUntilIso = Number.isNaN(parsedDate.getTime())
+      ? undefined
+      : parsedDate.toISOString();
 
     setPreviewLoading(true);
     try {
@@ -126,6 +173,7 @@ export function AlertsManagementView({
           disaster_type: disasterType,
           level,
           taluka_ids: selectedTalukas,
+          valid_until: validUntilIso,
         }),
       });
       const data = await res.json().catch(() => ({}));
@@ -155,7 +203,7 @@ export function AlertsManagementView({
       disaster_type: disasterType,
       level,
       taluka_ids: selectedTalukas,
-      message,
+      custom_note: customNote,
       valid_until: validUntilIso,
     });
     if (!parsed.success) {
@@ -185,7 +233,7 @@ export function AlertsManagementView({
         setSuccessMsg(
           `Alert sent: ${stats.in_app_sent ?? 0} in-app, ${stats.sms_sent ?? 0} SMS sent, ${stats.sms_skipped ?? 0} SMS skipped.`
         );
-        setMessage("");
+        setCustomNote("");
         setSelectedTalukas([]);
         setPreview(null);
         router.refresh();
@@ -229,7 +277,7 @@ export function AlertsManagementView({
     <div className="space-y-6">
       <PageHeader
         title="Alerts Broadcast"
-        description="Issue manual hazard alerts with recipient preview and manage active alerts"
+        description="Issue manual hazard alerts with recipient + Marathi SMS preview and manage active alerts"
       />
 
       <div className="grid gap-6 lg:grid-cols-5">
@@ -237,7 +285,7 @@ export function AlertsManagementView({
           <CardHeader>
             <CardTitle>Create Manual Alert</CardTitle>
             <CardDescription>
-              SMS is dispatched strictly for Critical alerts to users with SMS alerts enabled
+              SMS is dispatched strictly for Critical alerts in Marathi (or user&apos;s chosen language), max 70 UTF-16 units
             </CardDescription>
           </CardHeader>
           <CardContent>
@@ -296,7 +344,7 @@ export function AlertsManagementView({
                 </div>
               </div>
 
-              <div className="space-y-1.5">
+              <div className="space-y-2">
                 <div className="flex items-center justify-between gap-2">
                   <Label>Target Talukas ({selectedTalukas.length} selected)</Label>
                   <div className="flex items-center gap-2 text-xs">
@@ -322,6 +370,29 @@ export function AlertsManagementView({
                     </button>
                   </div>
                 </div>
+
+                <div className="flex flex-wrap gap-1.5">
+                  {districtGroups.map((dist) => {
+                    const allSelected =
+                      dist.ids.length > 0 &&
+                      dist.ids.every((id) => selectedTalukas.includes(id));
+                    return (
+                      <button
+                        key={dist.name}
+                        type="button"
+                        onClick={() => toggleDistrict(dist.ids)}
+                        className={`rounded-[6px] border px-2.5 py-1 text-xs font-medium transition-colors ${
+                          allSelected
+                            ? "border-zinc-900 bg-zinc-900 text-white"
+                            : "border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-50"
+                        }`}
+                      >
+                        All {dist.name} ({dist.ids.length})
+                      </button>
+                    );
+                  })}
+                </div>
+
                 <input
                   type="text"
                   placeholder="Filter talukas or districts..."
@@ -343,9 +414,10 @@ export function AlertsManagementView({
                           onChange={() => toggleTaluka(t.id)}
                           className="h-3.5 w-3.5 rounded border-zinc-300 text-zinc-900"
                         />
-                        <span className="text-zinc-900 truncate">
+                        <span className="text-zinc-900 truncate leading-relaxed">
                           {t.name}{" "}
-                          <span className="text-zinc-400">({t.district_name})</span>
+                          {t.name_mr && t.name_mr !== t.name ? `(${t.name_mr}) ` : ""}
+                          <span className="text-zinc-400">· {t.district_name}</span>
                         </span>
                       </label>
                     );
@@ -355,26 +427,22 @@ export function AlertsManagementView({
 
               <div className="space-y-1.5">
                 <div className="flex items-center justify-between">
-                  <Label htmlFor="alert-message">Message</Label>
+                  <Label htmlFor="alert-custom-note">
+                    Optional In-App Custom Note (in-app only)
+                  </Label>
                   <span className="text-xs text-zinc-500 tabular-nums">
-                    {message.length}/300
+                    {customNote.length}/200
                   </span>
                 </div>
                 <textarea
-                  id="alert-message"
-                  rows={3}
-                  maxLength={300}
-                  required
-                  value={message}
-                  onChange={(e) => setMessage(e.target.value)}
-                  placeholder="DisasterOps CRITICAL flood risk in Karvir till 26 Nov 22:00. Move to safety."
+                  id="alert-custom-note"
+                  rows={2}
+                  maxLength={200}
+                  value={customNote}
+                  onChange={(e) => setCustomNote(e.target.value)}
+                  placeholder="Optional instructions for residents (shown in-app only; not sent in SMS)"
                   className="flex w-full rounded-[6px] border border-zinc-200 bg-white px-3 py-2 text-sm text-zinc-900 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-zinc-900"
                 />
-                {level === "critical" && message.length > 160 && (
-                  <p className="text-xs text-amber-700">
-                    SMS messages are truncated to 160 characters (plain GSM).
-                  </p>
-                )}
               </div>
 
               <div className="space-y-1.5">
@@ -415,16 +483,39 @@ export function AlertsManagementView({
 
         <Card className="lg:col-span-2">
           <CardHeader>
-            <CardTitle>Recipient Preview</CardTitle>
+            <CardTitle>Recipient &amp; SMS Preview</CardTitle>
             <CardDescription>
-              Estimated delivery counts before broadcasting
+              Marathi SMS segment check (&le; {MARATHI_SMS_MAX_UNITS} UTF-16 units) and delivery counts
             </CardDescription>
           </CardHeader>
           <CardContent className="space-y-4">
+            <div
+              data-testid="marathi-sms-preview-box"
+              className="rounded-[8px] border border-zinc-200 bg-zinc-50 p-3 text-xs space-y-1.5"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-semibold text-zinc-900">
+                  Marathi SMS Text (1 segment max)
+                </span>
+                <span className="font-mono text-[11px] font-semibold text-zinc-700 tabular-nums">
+                  {(preview?.sms_preview_mr_units ?? liveMrUnits)}/{MARATHI_SMS_MAX_UNITS} UTF-16 units
+                </span>
+              </div>
+              <p className="text-sm text-zinc-900 leading-relaxed">
+                {preview?.sms_preview_mr || liveMrSms}
+              </p>
+              {preview?.sms_preview_en && (
+                <p className="text-[11px] text-zinc-500 border-t border-zinc-200 pt-1.5 leading-relaxed">
+                  English fallback ({preview.sms_preview_en_chars}/160 GSM):{" "}
+                  {preview.sms_preview_en}
+                </p>
+              )}
+            </div>
+
             {!preview ? (
               <p className="text-xs text-zinc-500">
-                Select talukas and click <strong>Preview recipients</strong> to inspect
-                per-taluka counts and SMS eligibility.
+                Select talukas and click <strong>Preview recipients</strong> to calculate
+                exact per-taluka counts before broadcasting.
               </p>
             ) : (
               <div className="space-y-4 text-xs">
@@ -463,8 +554,11 @@ export function AlertsManagementView({
                         key={row.taluka_id}
                         className="flex items-center justify-between px-3 py-2"
                       >
-                        <span className="font-medium text-zinc-900">
+                        <span className="font-medium text-zinc-900 leading-relaxed">
                           {row.taluka_name}
+                          {row.taluka_name_mr && row.taluka_name_mr !== row.taluka_name
+                            ? ` (${row.taluka_name_mr})`
+                            : ""}
                         </span>
                         <span className="text-zinc-600 tabular-nums">
                           {row.in_app_count} in-app · {row.sms_count} SMS
@@ -529,6 +623,11 @@ export function AlertsManagementView({
                       <p className="text-xs text-zinc-600 line-clamp-2">
                         {a.message}
                       </p>
+                      {a.custom_note && (
+                        <p className="text-[11px] text-zinc-500 truncate">
+                          Note: {a.custom_note}
+                        </p>
+                      )}
                     </DataTableCell>
                     <DataTableCell className="text-xs text-zinc-700 max-w-[180px]" truncateText={areaNames}>
                       {areaNames || "—"}

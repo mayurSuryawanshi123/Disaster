@@ -23,9 +23,9 @@
   body {
     color: rgb(var(--foreground));
     background-color: rgb(var(--background));
-    font-family: var(--font-inter), "Inter", system-ui, -apple-system, sans-serif;
+    font-family: var(--font-inter), var(--font-devanagari), "Inter", "Noto Sans Devanagari", system-ui, -apple-system, sans-serif;
     font-size: 14px;
-    line-height: 1.5;
+    line-height: 1.6;
     -webkit-font-smoothing: antialiased;
   }
 

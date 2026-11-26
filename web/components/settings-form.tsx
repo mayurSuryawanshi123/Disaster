@@ -7,15 +7,19 @@ import { Label } from "@/components/ui/label";
 import { Button } from "@/components/ui/button";
 import { RoleBadge } from "@/components/shared/badges";
 import { settingsSchema } from "@/lib/validation";
+import { UI_PHRASES_I18N, type AlertLang } from "@/lib/i18n-alerts";
 
 export interface SettingsTalukaOption {
   id: string;
   name: string;
+  name_mr?: string | null;
   district_name: string;
+  district_name_mr?: string | null;
 }
 
 interface SettingsFormProps {
   initialTalukaId: string;
+  initialLanguage: AlertLang;
   initialAlertsEnabled: boolean;
   initialSmsAlertsEnabled: boolean;
   fullName: string;
@@ -27,6 +31,7 @@ interface SettingsFormProps {
 
 export function SettingsForm({
   initialTalukaId,
+  initialLanguage,
   initialAlertsEnabled,
   initialSmsAlertsEnabled,
   fullName,
@@ -37,11 +42,34 @@ export function SettingsForm({
 }: SettingsFormProps) {
   const router = useRouter();
   const [talukaId, setTalukaId] = React.useState(initialTalukaId);
+  const [preferredLanguage, setPreferredLanguage] = React.useState<AlertLang>(
+    initialLanguage || "mr"
+  );
   const [alertsEnabled, setAlertsEnabled] = React.useState(initialAlertsEnabled);
   const [smsAlertsEnabled, setSmsAlertsEnabled] = React.useState(initialSmsAlertsEnabled);
   const [saving, setSaving] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
   const [savedMsg, setSavedMsg] = React.useState<string | null>(null);
+
+  const t = UI_PHRASES_I18N[preferredLanguage];
+
+  const groupedByDistrict = React.useMemo(() => {
+    const groups = new Map<
+      string,
+      { labelEn: string; labelMr: string; items: SettingsTalukaOption[] }
+    >();
+    for (const row of talukas) {
+      const key = row.district_name;
+      const existing = groups.get(key) || {
+        labelEn: row.district_name,
+        labelMr: row.district_name_mr || row.district_name,
+        items: [],
+      };
+      existing.items.push(row);
+      groups.set(key, existing);
+    }
+    return Array.from(groups.values());
+  }, [talukas]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -50,6 +78,7 @@ export function SettingsForm({
 
     const parsed = settingsSchema.safeParse({
       taluka_id: talukaId,
+      preferred_language: preferredLanguage,
       alerts_enabled: alertsEnabled,
       sms_alerts_enabled: smsAlertsEnabled,
     });
@@ -69,7 +98,7 @@ export function SettingsForm({
       if (!res.ok) {
         setError(data.error || "Failed to save settings.");
       } else {
-        setSavedMsg("Settings saved.");
+        setSavedMsg(t.settingsSaved);
         router.refresh();
       }
     } catch {
@@ -83,10 +112,8 @@ export function SettingsForm({
     <div className="grid gap-6 md:grid-cols-3">
       <Card className="md:col-span-2">
         <CardHeader>
-          <CardTitle>Alert Preferences &amp; Home Taluka</CardTitle>
-          <CardDescription>
-            Choose your home taluka for local hazard alerts and manage delivery channels
-          </CardDescription>
+          <CardTitle className="leading-relaxed">{t.settingsCardTitle}</CardTitle>
+          <CardDescription className="leading-relaxed">{t.settingsCardDesc}</CardDescription>
         </CardHeader>
         <CardContent>
           <form onSubmit={handleSubmit} className="space-y-5">
@@ -105,7 +132,33 @@ export function SettingsForm({
             )}
 
             <div className="space-y-1.5">
-              <Label htmlFor="settings-taluka">Home Taluka</Label>
+              <Label>{t.preferredLanguageLabel}</Label>
+              <div className="grid grid-cols-2 gap-2 max-w-xs">
+                {(
+                  [
+                    { value: "mr", label: "मराठी (Marathi)" },
+                    { value: "en", label: "English" },
+                  ] as const
+                ).map((opt) => (
+                  <button
+                    key={opt.value}
+                    type="button"
+                    disabled={saving}
+                    onClick={() => setPreferredLanguage(opt.value)}
+                    className={`h-9 rounded-[6px] border px-3 text-xs font-medium transition-colors ${
+                      preferredLanguage === opt.value
+                        ? "border-zinc-900 bg-zinc-900 text-white"
+                        : "border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-50"
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="space-y-1.5">
+              <Label htmlFor="settings-taluka">{t.homeTalukaLabel}</Label>
               <select
                 id="settings-taluka"
                 required
@@ -114,16 +167,23 @@ export function SettingsForm({
                 disabled={saving}
                 className="flex h-10 w-full rounded-[6px] border border-zinc-200 bg-white px-3 py-2 text-sm text-zinc-900 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-zinc-900 disabled:opacity-50"
               >
-                <option value="">Select your home taluka...</option>
-                {talukas.map((t) => (
-                  <option key={t.id} value={t.id}>
-                    {t.name} ({t.district_name})
-                  </option>
+                <option value="">{t.selectTalukaPlaceholder}</option>
+                {groupedByDistrict.map((group) => (
+                  <optgroup
+                    key={group.labelEn}
+                    label={preferredLanguage === "mr" ? group.labelMr : group.labelEn}
+                  >
+                    {group.items.map((item) => (
+                      <option key={item.id} value={item.id}>
+                        {preferredLanguage === "mr"
+                          ? item.name_mr || item.name
+                          : item.name}
+                      </option>
+                    ))}
+                  </optgroup>
                 ))}
               </select>
-              <p className="text-xs text-zinc-500">
-                High and critical alerts issued for this taluka appear in your notifications and active banner.
-              </p>
+              <p className="text-xs text-zinc-500 leading-relaxed">{t.homeTalukaHelp}</p>
             </div>
 
             <div className="space-y-3 pt-1">
@@ -136,11 +196,11 @@ export function SettingsForm({
                   className="mt-0.5 h-4 w-4 rounded border-zinc-300 text-zinc-900 focus:ring-zinc-900"
                 />
                 <div className="space-y-0.5">
-                  <span className="text-sm font-medium text-zinc-900 block">
-                    In-app taluka alerts
+                  <span className="text-sm font-medium text-zinc-900 block leading-relaxed">
+                    {t.inAppToggleTitle}
                   </span>
-                  <span className="text-xs text-zinc-500 block">
-                    Receive notifications in the app whenever a High or Critical hazard alert affects your home taluka.
+                  <span className="text-xs text-zinc-500 block leading-relaxed">
+                    {t.inAppToggleDesc}
                   </span>
                 </div>
               </label>
@@ -154,18 +214,18 @@ export function SettingsForm({
                   className="mt-0.5 h-4 w-4 rounded border-zinc-300 text-zinc-900 focus:ring-zinc-900"
                 />
                 <div className="space-y-0.5">
-                  <span className="text-sm font-medium text-zinc-900 block">
-                    Critical SMS alerts
+                  <span className="text-sm font-medium text-zinc-900 block leading-relaxed">
+                    {t.smsToggleTitle}
                   </span>
-                  <span className="text-xs text-zinc-500 block">
-                    Receive SMS alerts to your registered mobile number strictly for Critical alerts. Moderate and High alerts do not send SMS.
+                  <span className="text-xs text-zinc-500 block leading-relaxed">
+                    {t.smsToggleDesc}
                   </span>
                 </div>
               </label>
             </div>
 
             <Button type="submit" disabled={saving}>
-              {saving ? "Saving..." : "Save settings"}
+              {saving ? t.savingSettings : t.saveSettings}
             </Button>
           </form>
         </CardContent>

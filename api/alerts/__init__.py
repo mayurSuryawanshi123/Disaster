@@ -3,11 +3,9 @@ DisasterOps Alerts Outbox Consumer, Notification Dispatcher, Manual Alerts & Flo
 """
 
 import os
-import re
 import logging
 from datetime import datetime, timedelta, timezone
-from typing import Any, Dict, List, Optional, Tuple
-from zoneinfo import ZoneInfo
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 import jwt
 from fastapi import APIRouter, Header, HTTPException, status
@@ -22,6 +20,15 @@ try:
         normalize_in,
         send_alert_sms,
     )
+    from api.alerts.messages import (
+        IST,
+        format_alert_sms_for_user,
+        format_english_sms,
+        format_in_app_title,
+        format_marathi_sms,
+        sms_units,
+        to_plain_gsm,
+    )
     from api.prediction.config import LEVEL_ORDER
 except ImportError:
     from sms import (
@@ -32,13 +39,22 @@ except ImportError:
         normalize_in,
         send_alert_sms,
     )
+    from alerts.messages import (
+        IST,
+        format_alert_sms_for_user,
+        format_english_sms,
+        format_in_app_title,
+        format_marathi_sms,
+        sms_units,
+        to_plain_gsm,
+    )
     from prediction.config import LEVEL_ORDER
 
 logger = logging.getLogger("disasterops_api.alerts")
-IST = ZoneInfo("Asia/Kolkata")
 COOLDOWN_HOURS = 12
 SMS_MAX_CHARS = 160
 ALERT_MSG_MAX_CHARS = 300
+CUSTOM_NOTE_MAX_CHARS = 200
 
 router = APIRouter(prefix="/internal", tags=["alerts"])
 
@@ -99,61 +115,36 @@ def _require_role(supabase, user_id: str, allowed_roles: Tuple[str, ...]) -> str
     return str(role)
 
 
-def to_plain_gsm(text: str) -> str:
-    """Sanitize text to plain ASCII/GSM-7 characters and collapse extra whitespace."""
-    replacements = {
-        "\u2014": "-",
-        "\u2013": "-",
-        "\u2018": "'",
-        "\u2019": "'",
-        "\u201c": '"',
-        "\u201d": '"',
-        "\u2026": "...",
-    }
-    out = text or ""
-    for src, dst in replacements.items():
-        out = out.replace(src, dst)
-    out = re.sub(r"[^\x20-\x7E]", " ", out)
-    out = re.sub(r"\s+", " ", out).strip()
-    return out
-
-
 def format_alert_message(
     level: str,
     hazards: List[str],
     taluka_name: str,
     valid_until_dt: datetime,
 ) -> str:
-    """
-    Build a concise alert message (<= 160 chars, plain GSM).
-    Critical format:
-      "DisasterOps CRITICAL {hazards} risk in {taluka} till {dd Mon HH:MM}. Move to safety. Open the app for details."
-    """
-    till_str = valid_until_dt.astimezone(IST).strftime("%d %b %H:%M")
-    hazard_labels = [h.replace("_", " ") for h in hazards if h]
-    hazards_str = ", ".join(hazard_labels) if hazard_labels else "weather"
-    clean_taluka = to_plain_gsm(taluka_name)
+    """Build concise English GSM summary message (<= 160 chars)."""
+    return format_english_sms(level, hazards, taluka_name, valid_until_dt)
 
-    if level == "critical":
-        prefix = "DisasterOps CRITICAL "
-        suffix = f" risk in {clean_taluka} till {till_str}. Move to safety. Open the app for details."
-    else:
-        prefix = f"DisasterOps {level.upper()} "
-        suffix = f" risk in {clean_taluka} till {till_str}. Stay alert. Open the app for details."
 
-    full = to_plain_gsm(f"{prefix}{hazards_str}{suffix}")
-    if len(full) <= SMS_MAX_CHARS:
-        return full
+def _normalize_lang(lang: Optional[str]) -> str:
+    return "en" if str(lang or "").strip().lower() == "en" else "mr"
 
-    # Trim hazards list first to preserve the safety callout
-    max_hazard_len = SMS_MAX_CHARS - len(prefix) - len(suffix)
-    if max_hazard_len >= 6:
-        trimmed_hazards = hazards_str[: max_hazard_len - 3].rstrip(", ") + "..."
-        candidate = to_plain_gsm(f"{prefix}{trimmed_hazards}{suffix}")
-        if len(candidate) <= SMS_MAX_CHARS:
-            return candidate
 
-    return full[:SMS_MAX_CHARS]
+def _parse_iso_dt(raw: Optional[str]) -> datetime:
+    if raw:
+        try:
+            dt = datetime.fromisoformat(str(raw).replace("Z", "+00:00"))
+            return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+        except ValueError:
+            pass
+    return datetime.now(timezone.utc) + timedelta(hours=6)
+
+
+def _extract_alert_hazards(alert: Dict[str, Any]) -> List[str]:
+    haz = alert.get("hazards")
+    if isinstance(haz, list) and len(haz) > 0:
+        return [str(h) for h in haz if h]
+    dtype = alert.get("disaster_type")
+    return [str(dtype)] if dtype else ["other"]
 
 
 def _is_suppressed_by_cooldown(
@@ -175,8 +166,13 @@ def _is_suppressed_by_cooldown(
         if taluka_id not in (alert.get("taluka_ids") or []):
             continue
         alert_dtype = str(alert.get("disaster_type") or "")
+        alert_hazards = [str(h) for h in (alert.get("hazards") or [])]
         alert_title = str(alert.get("title") or "").lower()
-        covers_hazard = alert_dtype == disaster_type or label_needle in alert_title
+        covers_hazard = (
+            alert_dtype == disaster_type
+            or disaster_type in alert_hazards
+            or label_needle in alert_title
+        )
         if not covers_hazard:
             continue
 
@@ -190,16 +186,28 @@ def _is_suppressed_by_cooldown(
 async def dispatch_alert_notifications(
     supabase,
     alert: Dict[str, Any],
+    *,
+    taluka_map: Optional[Dict[str, Dict[str, Any]]] = None,
 ) -> Dict[str, int]:
     """
-    Create in_app notifications for all eligible recipients, and send SMS ONLY
-    when alert.level == 'critical' to users with sms_alerts_enabled = true.
+    Create in_app notifications for all eligible recipients (recording each user's
+    preferred_language), and send SMS ONLY when alert.level == 'critical' to users
+    with sms_alerts_enabled = true, formatted in each user's preferred_language
+    (Marathi <= 70 UTF-16 units by default, English <= 160 GSM chars).
     One SMS per user per alert. Never blocks other recipients if one SMS fails.
     """
-    taluka_set = set(alert.get("taluka_ids") or [])
+    taluka_ids = list(alert.get("taluka_ids") or [])
+    taluka_set = set(taluka_ids)
+
+    if taluka_map is None:
+        t_res = supabase.table("talukas").select("id, name, name_mr").execute()
+        taluka_map = {t["id"]: t for t in (t_res.data or [])}
+
     prof_res = (
         supabase.table("profiles")
-        .select("id, role, taluka_id, phone, alerts_enabled, sms_alerts_enabled")
+        .select(
+            "id, role, taluka_id, phone, preferred_language, alerts_enabled, sms_alerts_enabled"
+        )
         .execute()
     )
     profiles = prof_res.data or []
@@ -222,6 +230,7 @@ async def dispatch_alert_notifications(
             "alert_id": alert["id"],
             "user_id": r["id"],
             "channel": "in_app",
+            "language": _normalize_lang(r.get("preferred_language")),
             "status": "sent",
             "skip_reason": None,
         }
@@ -243,7 +252,10 @@ async def dispatch_alert_notifications(
     if alert.get("level") != "critical":
         return stats
 
-    sms_text = to_plain_gsm(str(alert.get("message") or ""))[:SMS_MAX_CHARS]
+    hazards = _extract_alert_hazards(alert)
+    valid_until_dt = _parse_iso_dt(alert.get("valid_until"))
+    default_taluka_id = taluka_ids[0] if taluka_ids else None
+    default_taluka = taluka_map.get(default_taluka_id or "", {}) if taluka_map else {}
     provider = get_alert_provider()
 
     for r in recipients:
@@ -251,6 +263,7 @@ async def dispatch_alert_notifications(
             continue
 
         uid = r["id"]
+        user_lang = _normalize_lang(r.get("preferred_language"))
         raw_phone = (r.get("phone") or "").strip()
         try:
             norm_phone = normalize_in(raw_phone)
@@ -260,6 +273,7 @@ async def dispatch_alert_notifications(
                     "alert_id": alert["id"],
                     "user_id": uid,
                     "channel": "sms",
+                    "language": user_lang,
                     "status": "failed",
                     "skip_reason": "invalid phone number",
                 },
@@ -274,6 +288,7 @@ async def dispatch_alert_notifications(
                     "alert_id": alert["id"],
                     "user_id": uid,
                     "channel": "sms",
+                    "language": user_lang,
                     "status": "skipped",
                     "skip_reason": "demo",
                 },
@@ -288,6 +303,7 @@ async def dispatch_alert_notifications(
                     "alert_id": alert["id"],
                     "user_id": uid,
                     "channel": "sms",
+                    "language": user_lang,
                     "status": "skipped",
                     "skip_reason": "not allowlisted",
                 },
@@ -295,6 +311,24 @@ async def dispatch_alert_notifications(
             ).execute()
             stats["sms_skipped"] += 1
             continue
+
+        user_tid = r.get("taluka_id")
+        target_taluka = (
+            taluka_map.get(user_tid)
+            if (user_tid and user_tid in taluka_set and taluka_map)
+            else default_taluka
+        ) or {}
+        t_en = str(target_taluka.get("name") or "Pune Division")
+        t_mr = str(target_taluka.get("name_mr") or t_en)
+
+        sms_text = format_alert_sms_for_user(
+            user_lang,
+            str(alert.get("level") or "critical"),
+            hazards,
+            t_en,
+            t_mr,
+            valid_until_dt,
+        )
 
         try:
             result = await send_alert_sms([norm_phone], sms_text)
@@ -320,6 +354,7 @@ async def dispatch_alert_notifications(
                 "alert_id": alert["id"],
                 "user_id": uid,
                 "channel": "sms",
+                "language": user_lang,
                 "status": notif_status,
                 "skip_reason": skip_reason,
             },
@@ -364,12 +399,12 @@ async def process_alert_events(
     now_iso = now_utc.isoformat()
     cooldown_cutoff = (now_utc - timedelta(hours=COOLDOWN_HOURS)).isoformat()
 
-    taluka_res = supabase.table("talukas").select("id, name").execute()
-    taluka_names = {t["id"]: t["name"] for t in (taluka_res.data or [])}
+    taluka_res = supabase.table("talukas").select("id, name, name_mr").execute()
+    taluka_map = {t["id"]: t for t in (taluka_res.data or [])}
 
     recent_res = (
         supabase.table("alerts")
-        .select("id, disaster_type, level, title, taluka_ids, status, created_at")
+        .select("id, disaster_type, hazards, level, title, taluka_ids, status, created_at")
         .eq("status", "sent")
         .gte("created_at", cooldown_cutoff)
         .execute()
@@ -441,21 +476,17 @@ async def process_alert_events(
         primary_type = str(sorted_events[0]["disaster_type"])
         hazards = list(dict.fromkeys(str(e["disaster_type"]) for e in sorted_events))
 
-        taluka_name = taluka_names.get(taluka_id) or taluka_id
-        hazards_title = ", ".join(h.replace("_", " ").title() for h in hazards)
-        title = to_plain_gsm(f"{max_level.upper()} {hazards_title} Alert - {taluka_name}")[:160]
+        t_row = taluka_map.get(taluka_id) or {}
+        taluka_name = str(t_row.get("name") or taluka_id)
+        taluka_mr = str(t_row.get("name_mr") or taluka_name)
+        title = to_plain_gsm(format_in_app_title("en", max_level, hazards, taluka_name))[:160]
 
         valid_until_dt = now_utc + timedelta(hours=6)
         first_pred = pred_map.get(sorted_events[0].get("prediction_id") or "", {})
         if first_pred.get("valid_until"):
-            try:
-                valid_until_dt = datetime.fromisoformat(
-                    str(first_pred["valid_until"]).replace("Z", "+00:00")
-                )
-            except ValueError:
-                pass
+            valid_until_dt = _parse_iso_dt(str(first_pred["valid_until"]))
 
-        message = format_alert_message(max_level, hazards, taluka_name, valid_until_dt)
+        message = format_english_sms(max_level, hazards, taluka_name, valid_until_dt)
         sim_flag = is_simulated or any(
             bool((pred_map.get(e.get("prediction_id") or "", {}).get("inputs") or {}).get("simulated"))
             for e in sorted_events
@@ -466,6 +497,7 @@ async def process_alert_events(
             .insert(
                 {
                     "disaster_type": primary_type,
+                    "hazards": hazards,
                     "level": max_level,
                     "title": title,
                     "message": message[:ALERT_MSG_MAX_CHARS],
@@ -473,6 +505,7 @@ async def process_alert_events(
                     "valid_until": valid_until_dt.isoformat(),
                     "status": "sent",
                     "source": "auto",
+                    "custom_note": None,
                     "is_simulated": sim_flag,
                     "created_by": None,
                 }
@@ -482,13 +515,24 @@ async def process_alert_events(
         created_alert = (ins.data or [None])[0]
         if created_alert:
             recent_alerts.append(created_alert)
-            dispatch_stats = await dispatch_alert_notifications(supabase, created_alert)
+            dispatch_stats = await dispatch_alert_notifications(
+                supabase, created_alert, taluka_map=taluka_map
+            )
+            mr_preview = format_marathi_sms(max_level, hazards, taluka_mr)
             summary["alerts_created"] += 1
             summary["in_app_sent"] += dispatch_stats["in_app_sent"]
             summary["sms_sent"] += dispatch_stats["sms_sent"]
             summary["sms_skipped"] += dispatch_stats["sms_skipped"]
             summary["sms_failed"] += dispatch_stats["sms_failed"]
-            summary["alerts"].append({**created_alert, "stats": dispatch_stats})
+            summary["alerts"].append(
+                {
+                    **created_alert,
+                    "stats": dispatch_stats,
+                    "sms_preview_mr": mr_preview,
+                    "sms_preview_mr_units": sms_units(mr_preview),
+                    "sms_preview_en": message,
+                }
+            )
 
         active_ids = [e["id"] for e in active_events]
         supabase.table("alert_events").update(
@@ -505,19 +549,22 @@ class AlertPreviewRequest(BaseModel):
     disaster_type: str
     level: str
     taluka_ids: List[str] = Field(..., min_length=1)
+    valid_until: Optional[str] = None
 
 
 class AlertCreateRequest(BaseModel):
     disaster_type: str
     level: str
     taluka_ids: List[str] = Field(..., min_length=1)
-    message: str = Field(..., min_length=5, max_length=300)
     valid_until: str
-    title: Optional[str] = None
+    custom_note: Optional[str] = Field(None, max_length=200)
+    message: Optional[str] = Field(None, max_length=300)
+    title: Optional[str] = Field(None, max_length=160)
 
 
 class ProfileSettingsUpdateRequest(BaseModel):
     taluka_id: str
+    preferred_language: str = "mr"
     alerts_enabled: bool = True
     sms_alerts_enabled: bool = True
 
@@ -537,17 +584,18 @@ async def internal_preview_alert(
 
     taluka_res = (
         supabase.table("talukas")
-        .select("id, name")
+        .select("id, name, name_mr")
         .in_("id", payload.taluka_ids)
         .execute()
     )
     taluka_rows = taluka_res.data or []
     taluka_name_map = {t["id"]: t["name"] for t in taluka_rows}
+    taluka_mr_map = {t["id"]: (t.get("name_mr") or t["name"]) for t in taluka_rows}
     selected_set = set(payload.taluka_ids)
 
     prof_res = (
         supabase.table("profiles")
-        .select("id, role, taluka_id, alerts_enabled, sms_alerts_enabled")
+        .select("id, role, taluka_id, preferred_language, alerts_enabled, sms_alerts_enabled")
         .execute()
     )
     profiles = prof_res.data or []
@@ -556,6 +604,7 @@ async def internal_preview_alert(
         tid: {
             "taluka_id": tid,
             "taluka_name": taluka_name_map.get(tid, tid),
+            "taluka_name_mr": taluka_mr_map.get(tid, taluka_name_map.get(tid, tid)),
             "in_app_count": 0,
             "sms_count": 0,
         }
@@ -592,6 +641,13 @@ async def internal_preview_alert(
                 sms_recipient_ids.add(uid)
                 per_taluka[tid]["sms_count"] += 1
 
+    first_tid = payload.taluka_ids[0]
+    sample_en = taluka_name_map.get(first_tid, "Pune Division")
+    sample_mr = taluka_mr_map.get(first_tid, sample_en)
+    valid_dt = _parse_iso_dt(payload.valid_until)
+    mr_sms = format_marathi_sms(payload.level, [payload.disaster_type], sample_mr)
+    en_sms = format_english_sms(payload.level, [payload.disaster_type], sample_en, valid_dt)
+
     return {
         "per_taluka": list(per_taluka.values()),
         "authority_admin_in_app": staff_in_app,
@@ -600,6 +656,10 @@ async def internal_preview_alert(
         "total_sms": len(sms_recipient_ids) if is_critical else 0,
         "sms_provider": get_alert_provider(),
         "allowlist_active": len(get_sms_allowlist()) > 0,
+        "sms_preview_mr": mr_sms,
+        "sms_preview_mr_units": sms_units(mr_sms),
+        "sms_preview_en": en_sms,
+        "sms_preview_en_chars": len(en_sms),
     }
 
 
@@ -617,7 +677,7 @@ async def internal_create_alert(
 
     taluka_res = (
         supabase.table("talukas")
-        .select("id, name")
+        .select("id, name, name_mr")
         .in_("id", payload.taluka_ids)
         .execute()
     )
@@ -625,25 +685,34 @@ async def internal_create_alert(
     if len(taluka_rows) == 0:
         raise HTTPException(status_code=400, detail="At least one valid taluka is required.")
 
+    taluka_map = {t["id"]: t for t in taluka_rows}
     taluka_names = [t["name"] for t in taluka_rows]
     area_label = (
         taluka_names[0]
         if len(taluka_names) == 1
         else f"{len(taluka_names)} talukas ({taluka_names[0]} + {len(taluka_names) - 1} more)"
     )
-    hazard_label = payload.disaster_type.replace("_", " ").title()
+    valid_dt = _parse_iso_dt(payload.valid_until)
     title = to_plain_gsm(
-        payload.title or f"{payload.level.upper()} {hazard_label} Alert - {area_label}"
+        payload.title
+        or format_in_app_title("en", payload.level, [payload.disaster_type], area_label)
     )[:160]
-    clean_message = to_plain_gsm(payload.message)[:ALERT_MSG_MAX_CHARS]
-    if not clean_message:
-        raise HTTPException(status_code=400, detail="Alert message cannot be empty.")
+    generated_msg = format_english_sms(
+        payload.level, [payload.disaster_type], taluka_names[0], valid_dt
+    )
+    clean_message = (
+        to_plain_gsm(payload.message)[:ALERT_MSG_MAX_CHARS]
+        if payload.message and payload.message.strip()
+        else generated_msg
+    )
+    clean_note = (payload.custom_note or "").strip()[:CUSTOM_NOTE_MAX_CHARS] or None
 
     ins = (
         supabase.table("alerts")
         .insert(
             {
                 "disaster_type": payload.disaster_type,
+                "hazards": [payload.disaster_type],
                 "level": payload.level,
                 "title": title,
                 "message": clean_message,
@@ -651,6 +720,7 @@ async def internal_create_alert(
                 "valid_until": payload.valid_until,
                 "status": "sent",
                 "source": "manual",
+                "custom_note": clean_note,
                 "is_simulated": False,
                 "created_by": actor_id,
             }
@@ -661,7 +731,7 @@ async def internal_create_alert(
     if not alert:
         raise HTTPException(status_code=500, detail="Failed to create alert.")
 
-    stats = await dispatch_alert_notifications(supabase, alert)
+    stats = await dispatch_alert_notifications(supabase, alert, taluka_map=taluka_map)
 
     supabase.table("audit_logs").insert(
         {
@@ -674,12 +744,17 @@ async def internal_create_alert(
                 "disaster_type": payload.disaster_type,
                 "level": payload.level,
                 "taluka_ids": alert["taluka_ids"],
+                "has_custom_note": Boolean_note(clean_note),
                 "stats": stats,
             },
         }
     ).execute()
 
     return {"alert": alert, "stats": stats}
+
+
+def Boolean_note(val: Optional[str]) -> bool:
+    return bool(val)
 
 
 @router.post("/alerts/{alert_id}/cancel")
@@ -736,7 +811,9 @@ async def internal_get_profile_settings(
     supabase = _get_supabase()
     res = (
         supabase.table("profiles")
-        .select("id, full_name, phone, role, taluka_id, alerts_enabled, sms_alerts_enabled")
+        .select(
+            "id, full_name, phone, role, taluka_id, preferred_language, alerts_enabled, sms_alerts_enabled"
+        )
         .eq("id", user_id)
         .maybe_single()
         .execute()
@@ -754,9 +831,13 @@ async def internal_update_profile_settings(
     user_id = _verify_internal_token(x_internal_token)
     supabase = _get_supabase()
 
+    lang = payload.preferred_language.strip().lower()
+    if lang not in ("mr", "en"):
+        raise HTTPException(status_code=400, detail="Language must be 'mr' or 'en'.")
+
     t_res = (
         supabase.table("talukas")
-        .select("id, name")
+        .select("id, name, name_mr")
         .eq("id", payload.taluka_id)
         .maybe_single()
         .execute()
@@ -769,6 +850,7 @@ async def internal_update_profile_settings(
         .update(
             {
                 "taluka_id": payload.taluka_id,
+                "preferred_language": lang,
                 "alerts_enabled": payload.alerts_enabled,
                 "sms_alerts_enabled": payload.sms_alerts_enabled,
             }
@@ -806,7 +888,7 @@ async def simulate_critical_flood(supabase, taluka_id: str, actor_id: Optional[s
     """
     Insert clearly tagged simulated weather_snapshots (raw: {"simulated": true})
     for the target taluka to trigger a CRITICAL flood prediction, run predictions +
-    process_alert_events, and return the resulting alert.
+    process_alert_events, and return the resulting alert with Marathi SMS preview.
     """
     try:
         from api.prediction.engine import run_predictions
@@ -815,7 +897,7 @@ async def simulate_critical_flood(supabase, taluka_id: str, actor_id: Optional[s
 
     taluka_res = (
         supabase.table("talukas")
-        .select("id, name")
+        .select("id, name, name_mr")
         .eq("id", taluka_id)
         .maybe_single()
         .execute()
@@ -824,16 +906,12 @@ async def simulate_critical_flood(supabase, taluka_id: str, actor_id: Optional[s
         raise HTTPException(status_code=404, detail="Taluka not found.")
     taluka = taluka_res.data
 
-    # Clean any prior simulation first so repeated runs always show fresh simulated state
     await clear_simulation_data(supabase)
 
     now_ist = datetime.now(IST)
     cur_hour = now_ist.replace(minute=0, second=0, microsecond=0)
     fetched_iso = datetime.now(timezone.utc).isoformat()
 
-    # Insert at :30:00 offsets so simulated rows never collide with real :00:00 Open-Meteo rows.
-    # Place heavy rainfall in -48h..-25h (24 * 12.5 = 300mm in 72h) and light rain in -24h..0h
-    # so flood reaches CRITICAL (>= 81) cleanly without overwriting real weather rows.
     sim_rows: List[Dict[str, Any]] = [
         {
             "taluka_id": taluka_id,
@@ -888,8 +966,6 @@ async def simulate_critical_flood(supabase, taluka_id: str, actor_id: Optional[s
     alert_summary = pred_summary.get("alerts") or {}
     created_alerts = alert_summary.get("alerts") or []
 
-    # Fallback: if taluka already had a real 'critical' flood prediction prior to simulation,
-    # ensure a simulated critical flood alert is still demonstrated.
     sim_alert = next(
         (a for a in created_alerts if taluka_id in (a.get("taluka_ids") or [])),
         None,
@@ -922,6 +998,15 @@ async def simulate_critical_flood(supabase, taluka_id: str, actor_id: Optional[s
             extra_alerts = extra.get("alerts") or []
             if extra_alerts:
                 sim_alert = extra_alerts[0]
+
+    if sim_alert and "sms_preview_mr" not in sim_alert:
+        t_mr = str(taluka.get("name_mr") or taluka.get("name") or "पुणे")
+        mr_sms = format_marathi_sms("critical", _extract_alert_hazards(sim_alert), t_mr)
+        sim_alert = {
+            **sim_alert,
+            "sms_preview_mr": mr_sms,
+            "sms_preview_mr_units": sms_units(mr_sms),
+        }
 
     if actor_id:
         supabase.table("audit_logs").insert(

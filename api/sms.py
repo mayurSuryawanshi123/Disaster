@@ -141,6 +141,8 @@ async def send_sms(
 ) -> str:
     """
     Send an SMS via Fast2SMS bulkV2 quick route ("q").
+    Per docs.fast2sms.com, Quick SMS ("q") automatically detects English vs Unicode
+    (Marathi/Devanagari) from the UTF-8 message string; no extra language flag is needed.
     Returns provider request_id on success, or "skipped" if all numbers are filtered
     by SMS_ALLOWLIST. Raises SmsError on failure.
     Never logs phone numbers, message bodies, OTP codes, or API keys.

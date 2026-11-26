@@ -228,6 +228,8 @@ export function DashboardNav({
   const [collapsed, setCollapsed] = React.useState(false);
   const [userMenuOpen, setUserMenuOpen] = React.useState(false);
   const {
+    preferredLanguage,
+    talukaLookup,
     notifications,
     unreadCount,
     activeCriticalAlerts,
@@ -524,6 +526,8 @@ export function DashboardNav({
             <NotificationsBell
               notifications={notifications}
               unreadCount={unreadCount}
+              preferredLanguage={preferredLanguage}
+              talukaLookup={talukaLookup}
               onMarkRead={markAsRead}
               onMarkAllRead={markAllRead}
             />
@@ -595,7 +599,11 @@ export function DashboardNav({
           </div>
         </header>
 
-        <CriticalAlertBanner alerts={activeCriticalAlerts} />
+        <CriticalAlertBanner
+          alerts={activeCriticalAlerts}
+          preferredLanguage={preferredLanguage}
+          talukaLookup={talukaLookup}
+        />
 
         {children ? (
           isMapPage ? (
