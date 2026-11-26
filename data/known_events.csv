@@ -1,0 +1,9 @@
+# Verify every row against official news, NDMA, or Maharashtra district disaster reports and add more (especially fire events).
+# Note: The 2014-07-30 Malin landslide event requires historical backfill starting from 2014-01-01 (--start 2014-01-01).
+date,district,taluka,type,source_note
+2019-08-05..2019-08-09,Kolhapur;Sangli,Karvir;Shirol;Miraj;Palus;Walwa,flood,2019 Krishna-Panchganga severe floods across Kolhapur & Sangli
+2021-07-22..2021-07-25,Kolhapur;Sangli,,flood,2021 July Krishna basin floods across Kolhapur and Sangli districts
+2021-07-22..2021-07-23,Satara,Patan;Mahabaleshwar;Wai,landslide,2021 July Konkan-Satara ghat heavy rain and landslides
+2020-10-13..2020-10-15,Solapur,Pandharpur;Barshi;Mohol;Madha,flood,2020 October deep depression Bhima-Sina floods in Solapur
+2019-09-25,Pune,Pune City;Haveli,flood,2019 September Pune flash flood event
+2014-07-30,Pune,Ambegaon,landslide,2014 July 30 Malin landslide in Ambegaon taluka (needs 2014 backfill)

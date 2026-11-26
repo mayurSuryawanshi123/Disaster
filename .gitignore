@@ -1,0 +1,43 @@
+# Dependencies
+node_modules/
+**/node_modules/
+
+# Next.js build & caches
+.next/
+**/.next/
+.vercel/
+**/.vercel/
+out/
+dist/
+coverage/
+tsconfig.tsbuildinfo
+**/tsconfig.tsbuildinfo
+
+# Environment files (never commit real secrets)
+.env
+.env.*
+**/.env
+**/.env.*
+!.env.example
+!**/.env.example
+
+# Python
+__pycache__/
+**/__pycache__/
+*.pyc
+*.pyo
+*.pyd
+venv/
+.venv/
+**/venv/
+**/.venv/
+.pytest_cache/
+**/.pytest_cache/
+
+# Logs & OS files
+*.log
+.DS_Store
+Thumbs.db
+
+# Large / generated backtest artifacts
+backtest_report*.csv
