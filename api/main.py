@@ -234,14 +234,20 @@ async def send_otp(
     code_hash = hash_code(code)
     expires_at = (now_utc + timedelta(minutes=5)).isoformat()
 
-    # 5. Send SMS via configured provider (demo or fast2sms)
+    # 5. Send verification code via configured provider (demo, fast2sms, or whatsapp)
+    otp_provider = get_otp_provider()
     sms_message = f"DisasterOps verification code: {code}. Valid for 5 minutes. Do not share."
     try:
         provider_ref = await send_otp_sms(phone, sms_message)
     except SmsError:
+        err_msg = (
+            "Could not send WhatsApp verification code. Please try again."
+            if otp_provider == "whatsapp"
+            else "Could not send SMS. Please try again."
+        )
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,
-            detail="Could not send SMS. Please try again."
+            detail=err_msg,
         )
 
     # 6. Persist hash + tracking ID (reusing existing twilio_sid column in otp_codes)
@@ -266,13 +272,25 @@ async def send_otp(
     if len(phone) > 6:
         masked_phone = f"{phone[:3]}{'*' * (len(phone) - 7)}{phone[-4:]}"
 
+    channel = (
+        "whatsapp"
+        if otp_provider == "whatsapp"
+        else ("demo" if otp_provider == "demo" else "sms")
+    )
+    msg_label = (
+        f"Verification code sent via WhatsApp to {masked_phone}"
+        if otp_provider == "whatsapp"
+        else f"Verification code sent to {masked_phone}"
+    )
+
     response_payload: Dict[str, Any] = {
         "sent": True,
         "success": True,
-        "message": f"Verification code sent to {masked_phone}",
+        "channel": channel,
+        "message": msg_label,
         "expires_in_seconds": 300,
     }
-    if get_otp_provider() == "demo":
+    if otp_provider == "demo":
         response_payload["demo_code"] = code
 
     return response_payload

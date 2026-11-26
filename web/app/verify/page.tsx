@@ -10,6 +10,7 @@ import { Button } from "@/components/ui/button";
 const OTP_LENGTH = 6;
 const RESEND_COOLDOWN_SECONDS = 60;
 const DEMO_OTP_STORAGE_KEY = "disasterops_demo_otp";
+const OTP_CHANNEL_STORAGE_KEY = "disasterops_otp_channel";
 
 export default function VerifyPage() {
   const router = useRouter();
@@ -18,6 +19,7 @@ export default function VerifyPage() {
   const [resending, setResending] = React.useState(false);
   const [cooldown, setCooldown] = React.useState(0);
   const [demoCode, setDemoCode] = React.useState<string | null>(null);
+  const [otpChannel, setOtpChannel] = React.useState<string>("sms");
   const [error, setError] = React.useState<string | null>(null);
   const [info, setInfo] = React.useState<string | null>(null);
   const inputRefs = React.useRef<Array<HTMLInputElement | null>>([]);
@@ -29,6 +31,10 @@ export default function VerifyPage() {
     const saved = window.sessionStorage.getItem(DEMO_OTP_STORAGE_KEY);
     if (saved) {
       setDemoCode(saved);
+    }
+    const ch = window.sessionStorage.getItem(OTP_CHANNEL_STORAGE_KEY);
+    if (ch) {
+      setOtpChannel(ch);
     }
     const reason = new URLSearchParams(window.location.search).get("reason");
     if (reason === "mfa_invalid") {
@@ -216,6 +222,10 @@ export default function VerifyPage() {
             window.sessionStorage.removeItem(DEMO_OTP_STORAGE_KEY);
             setDemoCode(null);
           }
+          if (typeof data.channel === "string" && data.channel) {
+            window.sessionStorage.setItem(OTP_CHANNEL_STORAGE_KEY, data.channel);
+            setOtpChannel(data.channel);
+          }
         }
         setInfo(data.message || "A new verification code has been dispatched.");
         setDigits(Array(OTP_LENGTH).fill(""));
@@ -254,9 +264,13 @@ export default function VerifyPage() {
 
         <Card>
           <CardHeader className="space-y-1">
-            <CardTitle className="text-[20px] leading-7">SMS verification</CardTitle>
+            <CardTitle className="text-[20px] leading-7">
+              {otpChannel === "whatsapp" ? "WhatsApp verification" : "SMS verification"}
+            </CardTitle>
             <CardDescription>
-              Enter the 6-digit security code sent to your phone
+              {otpChannel === "whatsapp"
+                ? "Enter the 6-digit security code sent to your WhatsApp"
+                : "Enter the 6-digit security code sent to your phone"}
             </CardDescription>
           </CardHeader>
           <CardContent>

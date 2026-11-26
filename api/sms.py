@@ -1,24 +1,26 @@
 """
-DisasterOps Fast2SMS Client & Indian Phone Normalization.
+DisasterOps Fast2SMS Client (Quick SMS & WhatsApp API) & Indian Phone Normalization.
 Never logs phone numbers, message bodies, OTP codes, or the API key.
 """
 
 import os
 import re
 import logging
-from typing import Iterable, List, Optional, Set, Union
+from typing import Iterable, List, Optional, Sequence, Set, Union
 
 import httpx
 
 logger = logging.getLogger("disasterops_api.sms")
 
 FAST2SMS_ENDPOINT = "https://www.fast2sms.com/dev/bulkV2"
-VALID_PROVIDERS = ("demo", "fast2sms")
+FAST2SMS_WHATSAPP_ENDPOINT = "https://www.fast2sms.com/dev/whatsapp"
+VALID_PROVIDERS = ("demo", "fast2sms", "whatsapp")
 _IN_MOBILE_RE = re.compile(r"^[6-9]\d{9}$")
+_OTP_DIGITS_RE = re.compile(r"\b(\d{6})\b")
 
 
 class SmsError(Exception):
-    """Raised when SMS normalization, configuration, or provider delivery fails."""
+    """Raised when SMS/WhatsApp normalization, configuration, or provider delivery fails."""
 
 
 def normalize_in(number: str) -> str:
@@ -55,7 +57,7 @@ def get_otp_provider() -> str:
     val = (os.getenv("OTP_SMS_PROVIDER") or "demo").strip().lower()
     if val not in VALID_PROVIDERS:
         raise RuntimeError(
-            f"Invalid OTP_SMS_PROVIDER '{val}'. Must be 'demo' or 'fast2sms'."
+            f"Invalid OTP_SMS_PROVIDER '{val}'. Must be 'demo', 'fast2sms', or 'whatsapp'."
         )
     return val
 
@@ -64,13 +66,25 @@ def get_alert_provider() -> str:
     val = (os.getenv("ALERT_SMS_PROVIDER") or "demo").strip().lower()
     if val not in VALID_PROVIDERS:
         raise RuntimeError(
-            f"Invalid ALERT_SMS_PROVIDER '{val}'. Must be 'demo' or 'fast2sms'."
+            f"Invalid ALERT_SMS_PROVIDER '{val}'. Must be 'demo', 'fast2sms', or 'whatsapp'."
         )
     return val
 
 
 def get_fast2sms_api_key() -> str:
     return (os.getenv("FAST2SMS_API_KEY") or "").strip()
+
+
+def get_wa_phone_number_id() -> str:
+    return (os.getenv("FAST2SMS_WA_PHONE_NUMBER_ID") or "").strip()
+
+
+def get_wa_otp_message_id() -> str:
+    return (os.getenv("FAST2SMS_WA_OTP_MESSAGE_ID") or "").strip()
+
+
+def get_wa_alert_message_id() -> str:
+    return (os.getenv("FAST2SMS_WA_ALERT_MESSAGE_ID") or "").strip()
 
 
 def get_sms_allowlist() -> Set[str]:
@@ -93,15 +107,34 @@ def get_sms_allowlist() -> Set[str]:
 
 def validate_sms_config() -> None:
     """
-    Validate SMS provider env flags at startup.
-    Fails fast with a clear message if a provider is 'fast2sms' and FAST2SMS_API_KEY is missing.
+    Validate SMS/WhatsApp provider env flags at startup.
+    Fails fast with a clear message if required Fast2SMS credentials are missing.
     """
     otp_prov = get_otp_provider()
     alert_prov = get_alert_provider()
-    if (otp_prov == "fast2sms" or alert_prov == "fast2sms") and not get_fast2sms_api_key():
-        raise RuntimeError(
-            "FAST2SMS_API_KEY is required when OTP_SMS_PROVIDER or ALERT_SMS_PROVIDER is 'fast2sms'."
-        )
+    if otp_prov in ("fast2sms", "whatsapp") or alert_prov in ("fast2sms", "whatsapp"):
+        if not get_fast2sms_api_key():
+            raise RuntimeError(
+                "FAST2SMS_API_KEY is required when OTP_SMS_PROVIDER or ALERT_SMS_PROVIDER is 'fast2sms' or 'whatsapp'."
+            )
+    if otp_prov == "whatsapp":
+        if not get_wa_phone_number_id():
+            raise RuntimeError(
+                "FAST2SMS_WA_PHONE_NUMBER_ID is required when OTP_SMS_PROVIDER is 'whatsapp'."
+            )
+        if not get_wa_otp_message_id():
+            raise RuntimeError(
+                "FAST2SMS_WA_OTP_MESSAGE_ID is required when OTP_SMS_PROVIDER is 'whatsapp'."
+            )
+    if alert_prov == "whatsapp":
+        if not get_wa_phone_number_id():
+            raise RuntimeError(
+                "FAST2SMS_WA_PHONE_NUMBER_ID is required when ALERT_SMS_PROVIDER is 'whatsapp'."
+            )
+        if not get_wa_alert_message_id():
+            raise RuntimeError(
+                "FAST2SMS_WA_ALERT_MESSAGE_ID is required when ALERT_SMS_PROVIDER is 'whatsapp'."
+            )
     # Validate allowlist entries if configured
     get_sms_allowlist()
 
@@ -204,18 +237,114 @@ async def send_sms(
     raise SmsError(f"SMS delivery failed (HTTP {response.status_code})")
 
 
+async def send_whatsapp_template(
+    numbers: Union[List[str], str],
+    message_id: str,
+    variables_values: Union[str, Sequence[str]],
+    *,
+    client: Optional[httpx.AsyncClient] = None,
+) -> str:
+    """
+    Send a template message via Fast2SMS WhatsApp API (/dev/whatsapp).
+    Returns provider request_id on success, or "skipped" if all numbers are
+    filtered by SMS_ALLOWLIST. Raises SmsError on failure.
+    Never logs phone numbers, message bodies, OTP codes, or API keys.
+    """
+    normalized_numbers = _normalize_many(numbers)
+
+    allowlist = get_sms_allowlist()
+    if allowlist:
+        target_numbers = [n for n in normalized_numbers if n in allowlist]
+        if not target_numbers:
+            return "skipped"
+    else:
+        target_numbers = normalized_numbers
+
+    api_key = get_fast2sms_api_key()
+    phone_number_id = get_wa_phone_number_id()
+    tmpl_id = (message_id or "").strip()
+    if not api_key or not phone_number_id or not tmpl_id:
+        raise SmsError("Fast2SMS WhatsApp credentials or template ID are not configured")
+
+    if isinstance(variables_values, str):
+        vars_joined = variables_values.replace("\r", " ").replace("\n", " ").strip()
+    else:
+        vars_joined = "|".join(
+            str(v).replace("|", " ").replace("\r", " ").replace("\n", " ").strip()
+            for v in variables_values
+        )
+
+    headers = {"authorization": api_key}
+    params = {
+        "message_id": tmpl_id,
+        "phone_number_id": phone_number_id,
+        "numbers": ",".join(target_numbers),
+        "variables_values": vars_joined,
+    }
+
+    try:
+        if client is not None:
+            response = await client.get(
+                FAST2SMS_WHATSAPP_ENDPOINT, headers=headers, params=params
+            )
+        else:
+            async with httpx.AsyncClient(timeout=15.0) as owned_client:
+                response = await owned_client.get(
+                    FAST2SMS_WHATSAPP_ENDPOINT, headers=headers, params=params
+                )
+    except httpx.TimeoutException:
+        logger.error("Fast2SMS WhatsApp request timed out")
+        raise SmsError("WhatsApp provider timed out")
+    except httpx.HTTPError as exc:
+        logger.error("Fast2SMS WhatsApp transport error (%s)", type(exc).__name__)
+        raise SmsError("WhatsApp transport error")
+
+    data = None
+    try:
+        data = response.json()
+    except Exception:
+        data = None
+
+    if (
+        response.status_code == 200
+        and isinstance(data, dict)
+        and (data.get("status") is True or data.get("return") is True)
+    ):
+        return str(data.get("request_id") or "sent")
+
+    provider_msg = data.get("message") if isinstance(data, dict) else None
+    if provider_msg is not None:
+        logger.error("Fast2SMS WhatsApp error: %s", provider_msg)
+        raise SmsError(str(provider_msg))
+
+    logger.error("Fast2SMS WhatsApp HTTP error: %s", response.status_code)
+    raise SmsError(f"WhatsApp delivery failed (HTTP {response.status_code})")
+
+
 async def send_otp_sms(
     number: str,
     text: str,
     *,
+    code: Optional[str] = None,
     client: Optional[httpx.AsyncClient] = None,
 ) -> str:
-    """Send an OTP SMS respecting OTP_SMS_PROVIDER and SMS_ALLOWLIST."""
+    """Send an OTP respecting OTP_SMS_PROVIDER ('demo', 'fast2sms', 'whatsapp') and SMS_ALLOWLIST."""
     norm = normalize_in(number)
-    if get_otp_provider() == "demo":
+    provider = get_otp_provider()
+    if provider == "demo":
         return "demo"
     if not is_number_allowlisted(norm):
         return "skipped"
+    if provider == "whatsapp":
+        otp_code = (code or "").strip()
+        if not otp_code:
+            match = _OTP_DIGITS_RE.search(text or "")
+            otp_code = match.group(1) if match else ""
+        if not otp_code:
+            raise SmsError("Missing OTP code for WhatsApp authentication template")
+        return await send_whatsapp_template(
+            [norm], get_wa_otp_message_id(), [otp_code], client=client
+        )
     return await send_sms([norm], text, client=client)
 
 
@@ -223,15 +352,22 @@ async def send_alert_sms(
     numbers: Union[List[str], str],
     text: str,
     *,
+    variables: Optional[Sequence[str]] = None,
     client: Optional[httpx.AsyncClient] = None,
 ) -> str:
-    """Send an alert SMS respecting ALERT_SMS_PROVIDER and SMS_ALLOWLIST."""
+    """Send an alert respecting ALERT_SMS_PROVIDER ('demo', 'fast2sms', 'whatsapp') and SMS_ALLOWLIST."""
     norm_list = _normalize_many(numbers)
-    if get_alert_provider() == "demo":
+    provider = get_alert_provider()
+    if provider == "demo":
         return "demo"
     allowlist = get_sms_allowlist()
     if allowlist:
         norm_list = [n for n in norm_list if n in allowlist]
         if not norm_list:
             return "skipped"
+    if provider == "whatsapp":
+        vars_seq = variables if variables is not None else [text]
+        return await send_whatsapp_template(
+            norm_list, get_wa_alert_message_id(), vars_seq, client=client
+        )
     return await send_sms(norm_list, text, client=client)

@@ -43,9 +43,9 @@ function LoginForm() {
       }
 
       const accessToken = data.session.access_token;
-      setStatusMessage("Password verified. Sending SMS verification code...");
+      setStatusMessage("Password verified. Sending verification code...");
 
-      // Step 2: Login Step 2 (SMS 2FA) -> Call Next.js same-origin proxy POST /api/otp/send
+      // Step 2: Login Step 2 (2FA via SMS / WhatsApp) -> Call Next.js same-origin proxy POST /api/otp/send
       let otpResponse: Response;
 
       try {
@@ -59,7 +59,7 @@ function LoginForm() {
         });
       } catch {
         setStatusMessage(null);
-        setError("Unable to connect to OTP SMS service. Please verify the backend is running.");
+        setError("Unable to connect to verification service. Please verify the backend is running.");
         setLoading(false);
         return;
       }
@@ -68,7 +68,7 @@ function LoginForm() {
 
       if (!otpResponse.ok) {
         setStatusMessage(null);
-        setError(otpResult.detail || "Could not send SMS. Please try again.");
+        setError(otpResult.detail || "Could not send verification code. Please try again.");
         setLoading(false);
         return;
       }
@@ -78,6 +78,11 @@ function LoginForm() {
           window.sessionStorage.setItem("disasterops_demo_otp", otpResult.demo_code);
         } else {
           window.sessionStorage.removeItem("disasterops_demo_otp");
+        }
+        if (typeof otpResult.channel === "string" && otpResult.channel) {
+          window.sessionStorage.setItem("disasterops_otp_channel", otpResult.channel);
+        } else {
+          window.sessionStorage.removeItem("disasterops_otp_channel");
         }
       }
 
