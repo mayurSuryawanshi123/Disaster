@@ -64,13 +64,21 @@ function LoginForm() {
         return;
       }
 
-      const otpResult = await otpResponse.json();
+      const otpResult = await otpResponse.json().catch(() => ({}));
 
       if (!otpResponse.ok) {
         setStatusMessage(null);
-        setError(otpResult.detail || "Failed to dispatch SMS verification code.");
+        setError(otpResult.detail || "Could not send SMS. Please try again.");
         setLoading(false);
         return;
+      }
+
+      if (typeof window !== "undefined") {
+        if (typeof otpResult.demo_code === "string" && otpResult.demo_code) {
+          window.sessionStorage.setItem("disasterops_demo_otp", otpResult.demo_code);
+        } else {
+          window.sessionStorage.removeItem("disasterops_demo_otp");
+        }
       }
 
       router.push("/verify");

@@ -30,6 +30,7 @@ export default async function AdminLayout({
 
   return (
     <DashboardNav
+      userId={user?.id || ""}
       userRole={userRole}
       userEmail={user?.email || ""}
       userName={fullName}

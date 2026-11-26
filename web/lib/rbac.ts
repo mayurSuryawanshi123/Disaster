@@ -15,6 +15,14 @@ export const ROUTE_PERMISSIONS: RoutePermission[] = [
     allowedRoles: ['admin'],
   },
   {
+    prefix: '/dashboard/admin',
+    allowedRoles: ['admin'],
+  },
+  {
+    prefix: '/dashboard/alerts',
+    allowedRoles: ['authority', 'admin'],
+  },
+  {
     prefix: '/dashboard/authority',
     allowedRoles: ['authority', 'admin'],
   },

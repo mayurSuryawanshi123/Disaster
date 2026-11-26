@@ -25,11 +25,17 @@ import {
   Package,
   Users,
   ClipboardList,
+  Bell,
+  Megaphone,
+  SlidersHorizontal,
   type LucideProps,
 } from "lucide-react";
 import { UserRole } from "@/lib/rbac";
 import { cn } from "@/lib/utils";
 import { RoleBadge } from "@/components/shared/badges";
+import { NotificationsBell } from "@/components/notifications-bell";
+import { CriticalAlertBanner } from "@/components/critical-alert-banner";
+import { useNotificationsLive } from "@/hooks/use-notifications-live";
 
 interface NavItem {
   name: string;
@@ -82,6 +88,12 @@ const NAV_GROUPS: NavGroup[] = [
         allowedRoles: ["citizen", "volunteer", "authority", "admin"],
         icon: History,
       },
+      {
+        name: "Notifications",
+        href: "/dashboard/notifications",
+        allowedRoles: ["citizen", "volunteer", "authority", "admin"],
+        icon: Bell,
+      },
     ],
   },
   {
@@ -129,6 +141,12 @@ const NAV_GROUPS: NavGroup[] = [
     heading: "Admin",
     items: [
       {
+        name: "Alerts",
+        href: "/dashboard/alerts",
+        allowedRoles: ["authority", "admin"],
+        icon: Megaphone,
+      },
+      {
         name: "Authority Command",
         href: "/dashboard/authority",
         allowedRoles: ["authority", "admin"],
@@ -140,6 +158,12 @@ const NAV_GROUPS: NavGroup[] = [
         allowedRoles: ["admin"],
         icon: Settings,
       },
+      {
+        name: "Settings",
+        href: "/dashboard/settings",
+        allowedRoles: ["citizen", "volunteer", "authority", "admin"],
+        icon: SlidersHorizontal,
+      },
     ],
   },
 ];
@@ -149,6 +173,9 @@ function getPageBreadcrumb(pathname: string): string {
   if (pathname === "/dashboard/map") return "Risk Map";
   if (pathname === "/dashboard/predictions") return "Predictions";
   if (pathname === "/dashboard/history") return "History";
+  if (pathname === "/dashboard/notifications") return "Notifications";
+  if (pathname === "/dashboard/settings") return "Settings";
+  if (pathname === "/dashboard/alerts") return "Alerts Broadcast";
   if (pathname === "/dashboard/weather") return "Weather";
   if (pathname.startsWith("/dashboard/weather/")) return "Weather Detail";
   if (pathname === "/dashboard/incidents") return "Incidents";
@@ -160,7 +187,9 @@ function getPageBreadcrumb(pathname: string): string {
   if (pathname === "/dashboard/allocations") return "Allocations";
   if (pathname === "/dashboard/rescue") return "Rescue Operations";
   if (pathname === "/dashboard/authority") return "Authority Command";
-  if (pathname.startsWith("/admin")) return "Admin Control";
+  if (pathname.startsWith("/admin") || pathname.startsWith("/dashboard/admin")) {
+    return "Admin Control";
+  }
   return "Dashboard";
 }
 
@@ -179,6 +208,7 @@ function isNavItemActive(pathname: string, href: string): boolean {
 }
 
 interface DashboardNavProps {
+  userId?: string;
   userRole: UserRole;
   userEmail: string;
   userName: string;
@@ -186,6 +216,7 @@ interface DashboardNavProps {
 }
 
 export function DashboardNav({
+  userId = "",
   userRole,
   userEmail,
   userName,
@@ -196,6 +227,13 @@ export function DashboardNav({
   const [mobileMenuOpen, setMobileMenuOpen] = React.useState(false);
   const [collapsed, setCollapsed] = React.useState(false);
   const [userMenuOpen, setUserMenuOpen] = React.useState(false);
+  const {
+    notifications,
+    unreadCount,
+    activeCriticalAlerts,
+    markAsRead,
+    markAllRead,
+  } = useNotificationsLive(userId);
 
   const hamburgerRef = React.useRef<HTMLButtonElement | null>(null);
   const drawerRef = React.useRef<HTMLDivElement | null>(null);
@@ -483,6 +521,13 @@ export function DashboardNav({
           </div>
 
           <div className="flex items-center gap-2 sm:gap-3 flex-shrink-0">
+            <NotificationsBell
+              notifications={notifications}
+              unreadCount={unreadCount}
+              onMarkRead={markAsRead}
+              onMarkAllRead={markAllRead}
+            />
+
             <Link
               href="/dashboard/incidents/new"
               className="inline-flex items-center justify-center gap-1.5 h-10 sm:h-8 rounded-[6px] bg-zinc-900 px-3 text-xs font-medium text-white hover:bg-zinc-800 transition-[color,background-color] duration-120 ease-out whitespace-nowrap"
@@ -524,7 +569,16 @@ export function DashboardNav({
                     </div>
                     <p className="text-xs text-zinc-500 truncate">{userEmail}</p>
                   </div>
-                  <div className="pt-1.5">
+                  <div className="pt-1.5 space-y-0.5">
+                    <Link
+                      href="/dashboard/settings"
+                      role="menuitem"
+                      onClick={() => setUserMenuOpen(false)}
+                      className="w-full flex items-center gap-2 rounded-[6px] px-2.5 min-h-[40px] sm:min-h-[34px] text-sm text-zinc-700 hover:bg-zinc-100 hover:text-zinc-900"
+                    >
+                      <SlidersHorizontal className="h-4 w-4 text-zinc-500" strokeWidth={1.75} />
+                      <span>Settings</span>
+                    </Link>
                     <button
                       type="button"
                       role="menuitem"
@@ -540,6 +594,8 @@ export function DashboardNav({
             </div>
           </div>
         </header>
+
+        <CriticalAlertBanner alerts={activeCriticalAlerts} />
 
         {children ? (
           isMapPage ? (

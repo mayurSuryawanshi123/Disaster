@@ -8,7 +8,8 @@ import { Label } from "@/components/ui/label";
 import { Button } from "@/components/ui/button";
 
 const OTP_LENGTH = 6;
-const RESEND_COOLDOWN_SECONDS = 30;
+const RESEND_COOLDOWN_SECONDS = 60;
+const DEMO_OTP_STORAGE_KEY = "disasterops_demo_otp";
 
 export default function VerifyPage() {
   const router = useRouter();
@@ -16,11 +17,20 @@ export default function VerifyPage() {
   const [loading, setLoading] = React.useState(false);
   const [resending, setResending] = React.useState(false);
   const [cooldown, setCooldown] = React.useState(0);
+  const [demoCode, setDemoCode] = React.useState<string | null>(null);
   const [error, setError] = React.useState<string | null>(null);
   const [info, setInfo] = React.useState<string | null>(null);
   const inputRefs = React.useRef<Array<HTMLInputElement | null>>([]);
 
   const code = digits.join("");
+
+  React.useEffect(() => {
+    if (typeof window === "undefined") return;
+    const saved = window.sessionStorage.getItem(DEMO_OTP_STORAGE_KEY);
+    if (saved) {
+      setDemoCode(saved);
+    }
+  }, []);
 
   React.useEffect(() => {
     if (cooldown <= 0) return;
@@ -136,6 +146,9 @@ export default function VerifyPage() {
         return;
       }
 
+      if (typeof window !== "undefined") {
+        window.sessionStorage.removeItem(DEMO_OTP_STORAGE_KEY);
+      }
       router.push(result.redirect || "/dashboard");
     } catch {
       setError("An unexpected error occurred during verification.");
@@ -170,11 +183,20 @@ export default function VerifyPage() {
         body: JSON.stringify({ access_token: session.access_token }),
       });
 
-      const data = await response.json();
+      const data = await response.json().catch(() => ({}));
 
       if (!response.ok) {
-        setError(data.detail || "Failed to resend code.");
+        setError(data.detail || "Could not send SMS. Please try again.");
       } else {
+        if (typeof window !== "undefined") {
+          if (typeof data.demo_code === "string" && data.demo_code) {
+            window.sessionStorage.setItem(DEMO_OTP_STORAGE_KEY, data.demo_code);
+            setDemoCode(data.demo_code);
+          } else {
+            window.sessionStorage.removeItem(DEMO_OTP_STORAGE_KEY);
+            setDemoCode(null);
+          }
+        }
         setInfo(data.message || "A new verification code has been dispatched.");
         setDigits(Array(OTP_LENGTH).fill(""));
         setCooldown(RESEND_COOLDOWN_SECONDS);
@@ -189,6 +211,9 @@ export default function VerifyPage() {
 
   const handleLogout = async () => {
     try {
+      if (typeof window !== "undefined") {
+        window.sessionStorage.removeItem(DEMO_OTP_STORAGE_KEY);
+      }
       await fetch("/api/auth/logout", { method: "POST" });
     } finally {
       router.push("/login");
@@ -216,6 +241,18 @@ export default function VerifyPage() {
           </CardHeader>
           <CardContent>
             <form onSubmit={handleVerify} className="space-y-4">
+              {demoCode && (
+                <div
+                  role="status"
+                  data-testid="demo-otp-box"
+                  className="rounded-[6px] border border-amber-300 bg-amber-50 px-3 py-2.5 text-xs text-amber-900 space-y-0.5"
+                >
+                  <p className="font-semibold">Demo Mode — Verification Code</p>
+                  <p className="font-mono text-base font-bold tracking-widest tabular-nums">
+                    {demoCode}
+                  </p>
+                </div>
+              )}
               {error && (
                 <p role="alert" className="text-xs font-medium text-red-600">
                   {error}
