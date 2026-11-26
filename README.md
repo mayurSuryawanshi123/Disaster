@@ -1,6 +1,6 @@
 # DisasterOps (Pune Division)
 
-DisasterOps is a disaster risk monitoring, incident reporting, and relief operations coordination platform for **Pune Division, Maharashtra** (5 districts, 58 talukas), built with **Next.js 14 (App Router)**, **Python FastAPI**, and **Supabase (Auth + PostgreSQL + RLS + Storage)**.
+DisasterOps is a disaster risk monitoring, incident reporting, alerting, and relief operations coordination platform for **Pune Division, Maharashtra** (5 districts, 58 talukas), built with **Next.js 14 (App Router)**, **Python FastAPI**, and **Supabase (Auth + PostgreSQL + RLS + Realtime + Storage)**.
 
 ---
 
@@ -10,22 +10,25 @@ DisasterOps is a disaster risk monitoring, incident reporting, and relief operat
 Disaster/
 ├── web/                        # Next.js 14 frontend (deployed to Vercel)
 │   ├── app/                    # App Router pages & same-origin API routes
-│   ├── components/             # Shared UI, Leaflet map, charts, forms
-│   ├── lib/                    # Auth, RBAC, validation, API helpers
+│   ├── components/             # Shared UI, Leaflet map, alerts, notifications, forms
+│   ├── hooks/                  # Live Realtime + polling notification hooks
+│   ├── lib/                    # Auth, RBAC, Zod validation, API helpers
 │   ├── public/geo/             # Pune Division district GeoJSON boundaries
 │   ├── middleware.ts           # Server-side session, MFA cookie & RBAC checks
 │   ├── package.json            # Node 20 LTS engines + dependencies
 │   └── .env.example            # Frontend env var template (no service keys)
 ├── api/                        # Python FastAPI service (deployed to Render)
 │   ├── main.py                 # Auth/OTP service, CORS, healthcheck, internal endpoints
-│   ├── ingest.py               # Open-Meteo & USGS earthquake ingestion
+│   ├── sms.py                  # Fast2SMS bulkV2 client & Indian mobile normalization
+│   ├── alerts.py               # Alert outbox consumer, dispatch, manual alerts & simulation
+│   ├── ingest.py               # Open-Meteo weather ingestion
 │   ├── prediction/             # 6-hazard pure rule-based risk engine
 │   ├── scripts/                # History backfill, backtest & demo seed CLIs
 │   ├── requirements.txt        # Pinned Python dependencies
 │   ├── runtime.txt             # Python 3.11 runtime pin
 │   └── .env.example            # Backend env var template
 ├── supabase/
-│   ├── migrations/             # Sequential SQL migrations (001 through 007)
+│   ├── migrations/             # Sequential SQL migrations (001 through 008)
 │   └── seed/                   # Demo shelters, stock & teams seed script
 ├── .github/workflows/
 │   ├── ci.yml                  # Web lint, typecheck & build on PR / push to main
@@ -48,7 +51,8 @@ Run the SQL files in order inside the **Supabase Dashboard → SQL Editor**:
 5. `supabase/migrations/005_predictions.sql`
 6. `supabase/migrations/006_history_helpers.sql`
 7. `supabase/migrations/007_resources.sql`
-8. *(Optional demo data)* `supabase/seed/demo_resources.sql`
+8. `supabase/migrations/008_alerts_simple.sql`
+9. *(Optional demo data)* `supabase/seed/demo_resources.sql`
 
 ### 2. Backend (`api/`)
 ```bash
@@ -59,7 +63,7 @@ uvicorn main:app --host 0.0.0.0 --port 8000 --reload
 ```
 Health check: `GET http://localhost:8000/health` → `{"status":"ok"}`.
 
-For local development without Twilio credentials, set `DEMO_MODE=true` and `ALLOWED_ORIGINS=http://localhost:3000,http://127.0.0.1:3000`.
+For local development without Fast2SMS credits, keep `OTP_SMS_PROVIDER=demo` and `ALERT_SMS_PROVIDER=demo` with `ALLOWED_ORIGINS=http://localhost:3000,http://127.0.0.1:3000`.
 
 ### 3. Frontend (`web/`)
 ```bash
@@ -69,6 +73,36 @@ cp .env.example .env.local   # fill in NEXT_PUBLIC_SUPABASE_URL, ANON_KEY, NEXT_
 npm run dev
 ```
 Open `http://localhost:3000`.
+
+---
+
+## SMS Configuration (Demo vs Real Fast2SMS Mode)
+
+`FAST2SMS_API_KEY` must live **ONLY on Render** (and your local `api/.env`), never in Vercel or `web/`.
+
+- **Demo mode (default, zero SMS cost)**:
+  - `OTP_SMS_PROVIDER=demo`
+  - `ALERT_SMS_PROVIDER=demo`
+  - No Fast2SMS requests are made; `send_otp_sms` / `send_alert_sms` return `"demo"`. `/otp/send` returns `demo_code` so the `/verify` page displays it in an amber demo box. Critical alert SMS rows are recorded in `notifications` as `skipped` with `skip_reason='demo'`.
+- **Real SMS mode (Fast2SMS Quick route `"q"`)**:
+  - Set `FAST2SMS_API_KEY=<your-fast2sms-key>` on Render.
+  - Set `OTP_SMS_PROVIDER=fast2sms` and/or `ALERT_SMS_PROVIDER=fast2sms`.
+  - If either flag is `fast2sms` and `FAST2SMS_API_KEY` is missing, the API fails at startup with a clear error.
+  - In `fast2sms` mode, OTP codes are **never** returned in API responses or written to logs.
+- **Allowlist safety (`SMS_ALLOWLIST`)**:
+  - Set `SMS_ALLOWLIST=9876543210,9876543211` (comma-separated 10-digit Indian numbers) during testing/demos so real SMS is sent **only** to those numbers and all other numbers are silently skipped (`skip_reason='not allowlisted'`).
+  - Leave `SMS_ALLOWLIST=` empty in production to deliver to all eligible recipients.
+
+---
+
+## Demo Checklist (College Project Submission)
+
+1. Run `supabase/migrations/008_alerts_simple.sql` in the Supabase SQL Editor.
+2. Create **3–5 consenting test users** registered in different talukas (e.g., Karvir, Mulshi, Baramati, Satara, Pandharpur) via `/register` (selecting their home taluka and valid `+91` Indian mobile numbers).
+3. Keep `OTP_SMS_PROVIDER=demo` and `ALERT_SMS_PROVIDER=demo` during development and rehearsal.
+4. Before the live demo, set `FAST2SMS_API_KEY` on Render, top up Fast2SMS balance, set `SMS_ALLOWLIST` strictly to your team's 10-digit test numbers, and switch `OTP_SMS_PROVIDER=fast2sms` and `ALERT_SMS_PROVIDER=fast2sms`.
+5. Use `/admin` (or `/dashboard/admin`) → **Simulate critical flood** to demonstrate live prediction escalation, Critical banner, Realtime bell count update, and SMS delivery; click **Clear simulation** afterwards to leave zero fake rows behind.
+6. Switch `OTP_SMS_PROVIDER=demo` and `ALERT_SMS_PROVIDER=demo` back after the demo to avoid unintended SMS spend.
 
 ---
 
@@ -83,13 +117,15 @@ Open `http://localhost:3000`.
    - `MFA_SECRET`: 64-char random hex (`openssl rand -hex 32`) — **must match Vercel**
    - `INGEST_SECRET`: 64-char random hex — **must match GitHub Actions**
    - `ALLOWED_ORIGINS`: Comma-separated Vercel URLs with no trailing slash (e.g. `https://disasterops.vercel.app`)
-   - `DEMO_MODE`: `true` (logs OTP in server logs without SMS) or `false` (sends SMS via Twilio)
-   - `TWILIO_SID`, `TWILIO_TOKEN`, `TWILIO_FROM`: Required only when `DEMO_MODE=false`
+   - `FAST2SMS_API_KEY`: Fast2SMS API key (**Render only**, required when either provider is `fast2sms`)
+   - `OTP_SMS_PROVIDER`: `demo` or `fast2sms` (default `demo`)
+   - `ALERT_SMS_PROVIDER`: `demo` or `fast2sms` (default `demo`)
+   - `SMS_ALLOWLIST`: Optional comma-separated 10-digit numbers for safe testing
 
 ### 2. Frontend on Vercel
 1. In **Vercel Dashboard → Add New Project**, import your GitHub repository.
 2. Under **Root Directory**, click **Edit** and set it to **`web`**.
-3. Configure the **Environment Variables** (never add any `service_role` key to Vercel):
+3. Configure the **Environment Variables** (never add any `service_role` key or `FAST2SMS_API_KEY` to Vercel):
    - `NEXT_PUBLIC_SUPABASE_URL`: Your Supabase project URL
    - `NEXT_PUBLIC_SUPABASE_ANON_KEY`: Your Supabase public `anon` key
    - `NEXT_PUBLIC_API_URL`: Your Render service URL with no trailing slash (e.g. `https://disasterops-api.onrender.com`)
