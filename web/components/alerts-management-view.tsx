@@ -536,12 +536,7 @@ export function AlertsManagementView({
 
                 <div className="rounded-[6px] border border-zinc-200 px-3 py-2 text-zinc-600 space-y-1">
                   <p>
-                    Delivery Provider:{" "}
-                    <strong className="text-zinc-900">
-                      {preview.sms_provider === "whatsapp"
-                        ? "Fast2SMS WhatsApp"
-                        : preview.sms_provider}
-                    </strong>
+                    SMS Provider: <strong className="text-zinc-900">{preview.sms_provider}</strong>
                     {preview.allowlist_active ? " (allowlist active)" : ""}
                   </p>
                   {level !== "critical" && (

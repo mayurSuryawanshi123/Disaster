@@ -28,9 +28,3 @@ services:
         sync: false
       - key: SMS_ALLOWLIST
         sync: false
-      - key: FAST2SMS_WA_PHONE_NUMBER_ID
-        sync: false
-      - key: FAST2SMS_WA_OTP_MESSAGE_ID
-        sync: false
-      - key: FAST2SMS_WA_ALERT_MESSAGE_ID
-        sync: false

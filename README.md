@@ -88,12 +88,8 @@ Open `http://localhost:3000`.
 - **Real SMS mode (Fast2SMS Quick route `"q"`)**:
   - Set `FAST2SMS_API_KEY=<your-fast2sms-key>` on Render.
   - Set `OTP_SMS_PROVIDER=fast2sms` and/or `ALERT_SMS_PROVIDER=fast2sms`.
-- **Real WhatsApp mode (Fast2SMS WhatsApp API, ~₹0.25/message)**:
-  - In Fast2SMS **WhatsApp Manager**, link your WhatsApp Business number and get your **Authentication OTP template** (`{{1}}` = 6-digit code) and **Alert template** (`{{1}}` = alert text) approved.
-  - Set `FAST2SMS_API_KEY`, `FAST2SMS_WA_PHONE_NUMBER_ID`, `FAST2SMS_WA_OTP_MESSAGE_ID`, and `FAST2SMS_WA_ALERT_MESSAGE_ID` on Render.
-  - Set `OTP_SMS_PROVIDER=whatsapp` and/or `ALERT_SMS_PROVIDER=whatsapp`.
-  - If required credentials or template IDs are missing, the API fails fast at startup with a clear error.
-  - In both `fast2sms` and `whatsapp` modes, OTP codes are **never** returned in API responses or written to logs.
+  - If either flag is `fast2sms` and `FAST2SMS_API_KEY` is missing, the API fails at startup with a clear error.
+  - In `fast2sms` mode, OTP codes are **never** returned in API responses or written to logs.
   - **Unicode / Marathi auto-detection:** Per `docs.fast2sms.com`, Fast2SMS `bulkV2` Quick SMS (`route="q"`) automatically detects English vs. Unicode (Marathi/Devanagari) from the UTF-8 `message` payload — no extra `language` or `unicode` parameter is needed.
 - **Marathi 70 UTF-16 Code Unit Rule**:
   - Critical alert SMS defaults to Marathi (`preferred_language = 'mr'`, English fallback `<= 160` GSM chars for `'en'`).
