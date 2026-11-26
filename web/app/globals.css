@@ -1,0 +1,113 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --background: 250 250 250; /* zinc-50 */
+  --surface: 255 255 255; /* white */
+  --border: 228 228 231; /* zinc-200 */
+  --foreground: 24 24 27; /* zinc-900 */
+  --foreground-muted: 82 82 91; /* zinc-600 */
+  --foreground-subtle: 161 161 170; /* zinc-400 */
+  --primary: 24 24 27; /* zinc-900 */
+  --primary-foreground: 255 255 255;
+  --radius-card: 8px;
+  --radius-control: 6px;
+}
+
+@layer base {
+  html {
+    font-size: 16px;
+  }
+
+  body {
+    color: rgb(var(--foreground));
+    background-color: rgb(var(--background));
+    font-family: var(--font-inter), "Inter", system-ui, -apple-system, sans-serif;
+    font-size: 14px;
+    line-height: 1.5;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  /* Visible focus rings across all interactive elements */
+  a:focus-visible,
+  button:focus-visible,
+  input:focus-visible,
+  select:focus-visible,
+  textarea:focus-visible,
+  [tabindex]:focus-visible {
+    outline: 2px solid #18181b;
+    outline-offset: 2px;
+  }
+}
+
+/* Tabular numbers utility & numeric cells */
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Ensure zero shadows, glows, blurs, or background animations */
+*,
+*::before,
+*::after {
+  box-shadow: none !important;
+}
+
+.transition-color-bg {
+  transition: color 120ms ease, background-color 120ms ease, border-color 120ms ease;
+}
+
+/* Critical risk marker subtle pulsing ring (CSS-only, respects reduced motion) */
+@keyframes disasterops-pulse-ring {
+  0% {
+    stroke-opacity: 0.9;
+    stroke-width: 2px;
+  }
+  50% {
+    stroke-opacity: 0.25;
+    stroke-width: 6px;
+  }
+  100% {
+    stroke-opacity: 0.9;
+    stroke-width: 2px;
+  }
+}
+
+.critical-pulse-ring {
+  animation: disasterops-pulse-ring 2s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .critical-pulse-ring {
+    animation: none !important;
+  }
+  *,
+  *::before,
+  *::after {
+    transition-duration: 0.001ms !important;
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+  }
+}
+
+/* District name permanent Leaflet labels (no box, pointer-events none) */
+.district-name-label {
+  background: transparent !important;
+  border: none !important;
+  color: #ffffff !important;
+  font-family: var(--font-inter), "Inter", system-ui, -apple-system, sans-serif !important;
+  font-size: 11px !important;
+  font-weight: 600 !important;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  pointer-events: none !important;
+  padding: 0 !important;
+}
+
+.district-name-label::before {
+  display: none !important;
+}
+
+.district-name-label--street {
+  color: #27272a !important;
+}
