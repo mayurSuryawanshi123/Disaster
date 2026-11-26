@@ -1,0 +1,35 @@
+name: Scheduled Weather Ingestion
+
+on:
+  schedule:
+    # Run every 3 hours (UTC)
+    - cron: "0 */3 * * *"
+  workflow_dispatch:
+
+jobs:
+  ingest-weather:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Trigger FastAPI weather ingestion
+        env:
+          API_URL: ${{ secrets.API_URL }}
+          INGEST_SECRET: ${{ secrets.INGEST_SECRET }}
+        run: |
+          if [ -z "$API_URL" ] || [ -z "$INGEST_SECRET" ]; then
+            echo "Error: API_URL and INGEST_SECRET repository secrets must be configured."
+            exit 1
+          fi
+
+          ENDPOINT="${API_URL%/}/ingest/run"
+          echo "Triggering weather ingestion at $ENDPOINT"
+
+          curl --fail-with-body \
+            --silent \
+            --show-error \
+            --retry 3 \
+            --retry-delay 30 \
+            --retry-all-errors \
+            --max-time 120 \
+            -X POST "$ENDPOINT" \
+            -H "X-Ingest-Secret: $INGEST_SECRET" \
+            -H "Content-Type: application/json"
