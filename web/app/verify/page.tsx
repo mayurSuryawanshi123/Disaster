@@ -30,6 +30,12 @@ export default function VerifyPage() {
     if (saved) {
       setDemoCode(saved);
     }
+    const reason = new URLSearchParams(window.location.search).get("reason");
+    if (reason === "mfa_invalid") {
+      setError(
+        "Session verification could not be validated. Check that MFA_SECRET matches between Vercel and Render, then sign in again."
+      );
+    }
   }, []);
 
   React.useEffect(() => {
@@ -127,31 +133,45 @@ export default function VerifyPage() {
         return;
       }
 
-      const response = await fetch("/api/otp/verify", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({
-          code: cleanCode,
-          access_token: session.access_token,
-        }),
-      });
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), 25000);
+      let response: Response;
+      try {
+        response = await fetch("/api/otp/verify", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({
+            code: cleanCode,
+            access_token: session.access_token,
+          }),
+          signal: controller.signal,
+        });
+      } finally {
+        clearTimeout(timeoutId);
+      }
 
-      const result = await response.json();
+      const result = await response.json().catch(() => ({}));
 
       if (!response.ok) {
-        setError(result.error || "Verification failed.");
+        setError(result.error || `Verification failed (${response.status}).`);
         setLoading(false);
         return;
       }
 
       if (typeof window !== "undefined") {
         window.sessionStorage.removeItem(DEMO_OTP_STORAGE_KEY);
+        window.location.assign(result.redirect || "/dashboard");
+        return;
       }
       router.push(result.redirect || "/dashboard");
-    } catch {
-      setError("An unexpected error occurred during verification.");
+    } catch (err: unknown) {
+      if (err instanceof DOMException && err.name === "AbortError") {
+        setError("Verification request timed out. Please try again.");
+      } else {
+        setError("An unexpected error occurred during verification.");
+      }
       setLoading(false);
     }
   };

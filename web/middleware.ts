@@ -108,7 +108,9 @@ export async function middleware(request: NextRequest) {
   }
 
   if (!isMfaValid) {
-    return NextResponse.redirect(new URL("/verify", request.url));
+    const verifyUrl = new URL("/verify", request.url);
+    verifyUrl.searchParams.set("reason", "mfa_invalid");
+    return NextResponse.redirect(verifyUrl);
   }
 
   // Rule 3: Role is ALWAYS read server-side from profiles table in middleware, never trusted from client

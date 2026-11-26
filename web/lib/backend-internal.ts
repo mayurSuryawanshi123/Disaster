@@ -85,6 +85,7 @@ export async function fetchLatestPredictionRunAt(): Promise<string | null> {
     const res = await fetch(`${apiUrl}/internal/runs/latest`, {
       headers: { "X-Internal-Token": token },
       cache: "no-store",
+      signal: AbortSignal.timeout(5000),
     });
     if (!res.ok) return null;
     const data = await res.json();
