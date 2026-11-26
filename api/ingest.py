@@ -207,12 +207,16 @@ async def aggregate_yesterday_daily_history(supabase) -> int:
 
     res = (
         supabase.table("weather_snapshots")
-        .select("taluka_id, temp_c, humidity, wind_kmh, rain_mm")
+        .select("taluka_id, temp_c, humidity, wind_kmh, rain_mm, raw")
         .gte("forecast_for", start_ist.isoformat())
         .lt("forecast_for", end_ist.isoformat())
         .execute()
     )
-    rows = res.data or []
+    rows = [
+        r
+        for r in (res.data or [])
+        if not (isinstance(r.get("raw"), dict) and r["raw"].get("simulated") is True)
+    ]
     if not rows:
         return 0
 

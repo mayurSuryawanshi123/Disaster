@@ -183,7 +183,7 @@ async def build_all_taluka_features(
     snap_end = (now_utc + timedelta(hours=24)).isoformat()
     snap_res = (
         supabase.table("weather_snapshots")
-        .select("taluka_id, forecast_for, rain_mm, pressure_hpa")
+        .select("taluka_id, forecast_for, rain_mm, pressure_hpa, raw")
         .gte("forecast_for", snap_start)
         .lte("forecast_for", snap_end)
         .execute()
@@ -272,11 +272,16 @@ async def build_all_taluka_features(
             "elevation_m": int(row.get("elevation_m") or 0),
         }
 
+        taluka_hourly = hourly_by_taluka.get(taluka_id) or []
         days_since_rain, dsr_fallback = _compute_days_since_rain(
             taluka_id, today_ist, daily_by_taluka, hourly_by_taluka
         )
-        pressure_drop = _compute_pressure_drop_24h(hourly_by_taluka.get(taluka_id) or [], now_utc)
+        pressure_drop = _compute_pressure_drop_24h(taluka_hourly, now_utc)
         basin = taluka_meta["river_basin"]
+        has_simulated = any(
+            isinstance(hr.get("raw"), dict) and hr["raw"].get("simulated") is True
+            for hr in taluka_hourly
+        )
 
         features = {
             "rain_24h_mm": float(row.get("rain_24h_mm") or 0.0),
@@ -294,6 +299,7 @@ async def build_all_taluka_features(
             "days_since_rain_fallback": dsr_fallback,
             "usgs_unavailable": usgs_unavailable,
             "recent_earthquakes": quakes,
+            "simulated": has_simulated,
         }
 
         ready_items.append({"taluka": taluka_meta, "features": features})

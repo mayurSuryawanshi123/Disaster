@@ -16,7 +16,7 @@ import sys
 import csv
 import argparse
 from collections import defaultdict
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -70,11 +70,33 @@ def load_known_events(csv_path: Path) -> List[Dict[str, Any]]:
     return events
 
 
+def fetch_simulated_taluka_dates(supabase) -> set[Tuple[str, date]]:
+    """Fetch (taluka_id, date) pairs that have simulated weather_snapshots so backtest excludes them."""
+    excluded: set[Tuple[str, date]] = set()
+    try:
+        res = (
+            supabase.table("weather_snapshots")
+            .select("taluka_id, forecast_for, raw")
+            .contains("raw", {"simulated": True})
+            .execute()
+        )
+        for r in res.data or []:
+            fc = r.get("forecast_for")
+            tid = r.get("taluka_id")
+            if fc and tid:
+                dt = datetime.fromisoformat(str(fc).replace("Z", "+00:00"))
+                excluded.add((tid, dt.date()))
+    except Exception:
+        pass
+    return excluded
+
+
 def fetch_all_daily_history(supabase) -> Dict[str, Dict[date, Dict[str, Any]]]:
     """
     Paginate through weather_daily_history (1000 rows per page) into
-    daily_map[taluka_id][date] = row.
+    daily_map[taluka_id][date] = row, excluding simulated rows.
     """
+    simulated_pairs = fetch_simulated_taluka_dates(supabase)
     daily_map: Dict[str, Dict[date, Dict[str, Any]]] = defaultdict(dict)
     page_size = 1000
     offset = 0
@@ -89,6 +111,8 @@ def fetch_all_daily_history(supabase) -> Dict[str, Dict[date, Dict[str, Any]]]:
         rows = res.data or []
         for r in rows:
             d = date.fromisoformat(r["date"])
+            if (r["taluka_id"], d) in simulated_pairs:
+                continue
             daily_map[r["taluka_id"]][d] = r
         if len(rows) < page_size:
             break

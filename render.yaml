@@ -20,11 +20,11 @@ services:
         sync: false
       - key: ALLOWED_ORIGINS
         sync: false
-      - key: DEMO_MODE
+      - key: FAST2SMS_API_KEY
         sync: false
-      - key: TWILIO_SID
+      - key: OTP_SMS_PROVIDER
         sync: false
-      - key: TWILIO_TOKEN
+      - key: ALERT_SMS_PROVIDER
         sync: false
-      - key: TWILIO_FROM
+      - key: SMS_ALLOWLIST
         sync: false

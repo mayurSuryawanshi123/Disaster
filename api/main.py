@@ -10,6 +10,7 @@ if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 if hasattr(sys.stderr, "reconfigure"):
     sys.stderr.reconfigure(encoding="utf-8", errors="replace")
+from contextlib import asynccontextmanager
 from datetime import datetime, timezone, timedelta
 from typing import Any, Dict, List, Optional
 from pathlib import Path
@@ -25,16 +26,20 @@ from supabase import create_client, Client as SupabaseClient
 try:
     from api.ingest import router as ingest_router, init_ingest_router
     from api.prediction.engine import router as predict_router, init_predict_router
+    from api.alerts import router as alerts_router, init_alerts_router
+    from api.sms import SmsError, get_otp_provider, send_otp_sms, validate_sms_config
 except ImportError:
     from ingest import router as ingest_router, init_ingest_router
     from prediction.engine import router as predict_router, init_predict_router
+    from alerts import router as alerts_router, init_alerts_router
+    from sms import SmsError, get_otp_provider, send_otp_sms, validate_sms_config
 
 # Load environment variables from api/.env first, then fallback to root .env
 env_path = Path(__file__).resolve().parent / ".env"
 load_dotenv(dotenv_path=env_path)
 load_dotenv()
 
-# Logging setup (never log sensitive data or OTPs)
+# Logging setup (never log sensitive data, phone numbers, messages, keys, or OTPs)
 logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(levelname)s - %(message)s")
 logger = logging.getLogger("disasterops_api")
 
@@ -46,25 +51,13 @@ OTP_SECRET = os.getenv("OTP_SECRET") or (
     if JWT_SECRET
     else ""
 )
-TWILIO_SID = (os.getenv("TWILIO_SID") or "").strip()
-TWILIO_TOKEN = (os.getenv("TWILIO_TOKEN") or "").strip()
-TWILIO_FROM = (os.getenv("TWILIO_FROM") or "").strip()
-TEXTBEE_API_KEY = (os.getenv("TEXTBEE_API_KEY") or "").strip()
-TEXTBEE_DEVICE_ID = (os.getenv("TEXTBEE_DEVICE_ID") or "").strip()
 ALLOWED_ORIGINS_RAW = os.getenv("ALLOWED_ORIGINS") or os.getenv("FRONTEND_URL") or ""
-DEMO_MODE = (os.getenv("DEMO_MODE") or os.getenv("DEV_MODE") or "false").lower() == "true"
 
 if not SUPABASE_URL or not SUPABASE_SERVICE_ROLE_KEY:
     logger.warning("SUPABASE_URL or SUPABASE_SERVICE_KEY is not configured.")
 
 if not JWT_SECRET:
     logger.warning("MFA_SECRET is not configured. MFA issuance and internal endpoints will reject requests.")
-
-if DEMO_MODE:
-    logger.warning("=" * 60)
-    logger.warning("  DEMO_MODE=true -- OTPs will print to server logs only.")
-    logger.warning("  Set DEMO_MODE=false and configure Twilio before SMS delivery.")
-    logger.warning("=" * 60)
 
 # Supabase Service Role client (ONLY on backend, never exposed to frontend)
 supabase: Optional[SupabaseClient] = None
@@ -74,7 +67,14 @@ if SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY:
     except Exception as e:
         logger.error(f"Failed to initialize Supabase client: {e}")
 
-app = FastAPI(title="DisasterOps API", version="1.0.0")
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    validate_sms_config()
+    yield
+
+
+app = FastAPI(title="DisasterOps API", version="1.0.0", lifespan=lifespan)
+
 
 # CORS strictly driven by ALLOWED_ORIGINS (comma-separated, no hardcoded origins)
 allowed_origins = [
@@ -87,7 +87,7 @@ app.add_middleware(
     CORSMiddleware,
     allow_origins=allowed_origins,
     allow_credentials=True,
-    allow_methods=["GET", "POST", "OPTIONS"],
+    allow_methods=["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
     allow_headers=["*"],
 )
 
@@ -95,6 +95,8 @@ init_ingest_router(supabase)
 app.include_router(ingest_router)
 init_predict_router(supabase)
 app.include_router(predict_router)
+init_alerts_router(supabase)
+app.include_router(alerts_router)
 
 
 class VerifyRequest(BaseModel):
@@ -155,105 +157,6 @@ async def get_current_user(
         )
 
 
-async def send_sms_via_textbee(phone: str, message: str) -> str:
-    """
-    Send SMS via TextBee API using the connected Android device as gateway.
-    Returns the TextBee message ID for tracking.
-    Raises HTTPException on delivery failure.
-    """
-    if not TEXTBEE_API_KEY or not TEXTBEE_DEVICE_ID:
-        logger.error("TEXTBEE_API_KEY or TEXTBEE_DEVICE_ID is not configured in api/.env.")
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="SMS delivery service is not configured on the server."
-        )
-
-    url = f"https://api.textbee.dev/api/v1/gateway/devices/{TEXTBEE_DEVICE_ID}/sendMessage"
-    headers = {"x-api-key": TEXTBEE_API_KEY}
-    payload = {
-        "recipients": [phone],
-        "message": message
-    }
-
-    try:
-        async with httpx.AsyncClient(timeout=15.0) as client:
-            response = await client.post(url, headers=headers, json=payload)
-
-        if response.status_code == 200 or response.status_code == 201:
-            data = response.json()
-            # TextBee returns sendingResults list; extract first message id
-            results = data.get("data", {}).get("sendingResults", [])
-            msg_id = results[0].get("_id", "unknown") if results else data.get("data", {}).get("_id", "unknown")
-            logger.info(f"TextBee SMS dispatched. Message ID: {msg_id} (recipient: ...{phone[-4:]})")
-            return str(msg_id)
-        else:
-            # Parse TextBee error
-            try:
-                err_data = response.json()
-                err_msg = err_data.get("message", response.text)
-            except Exception:
-                err_msg = response.text
-            logger.error(f"TextBee API error [{response.status_code}]: {err_msg}")
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail=f"SMS delivery failed: {err_msg}"
-            )
-    except HTTPException:
-        raise
-    except httpx.TimeoutException:
-        logger.error("TextBee API request timed out.")
-        raise HTTPException(
-            status_code=status.HTTP_502_BAD_GATEWAY,
-            detail="SMS service timed out. Please check your TextBee device is online."
-        )
-    except Exception as e:
-        logger.error(f"Unexpected TextBee error: {str(e)}")
-        raise HTTPException(
-            status_code=status.HTTP_502_BAD_GATEWAY,
-            detail="Failed to dispatch SMS verification code."
-        )
-
-
-async def send_sms_via_twilio(phone: str, message: str) -> str:
-    """Send SMS via Twilio REST API when TWILIO_* credentials are configured."""
-    url = f"https://api.twilio.com/2010-04-01/Accounts/{TWILIO_SID}/Messages.json"
-    try:
-        async with httpx.AsyncClient(timeout=15.0) as client:
-            response = await client.post(
-                url,
-                auth=(TWILIO_SID, TWILIO_TOKEN),
-                data={"From": TWILIO_FROM, "To": phone, "Body": message},
-            )
-        if response.status_code in (200, 201):
-            data = response.json()
-            sid = data.get("sid", "twilio-sent")
-            logger.info(f"Twilio SMS dispatched. SID: {sid} (recipient: ...{phone[-4:]})")
-            return str(sid)
-        err_msg = response.text
-        try:
-            err_msg = response.json().get("message", err_msg)
-        except Exception:
-            pass
-        logger.error(f"Twilio API error [{response.status_code}]: {err_msg}")
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"SMS delivery failed: {err_msg}",
-        )
-    except HTTPException:
-        raise
-    except httpx.TimeoutException:
-        raise HTTPException(
-            status_code=status.HTTP_502_BAD_GATEWAY,
-            detail="Twilio SMS request timed out.",
-        )
-    except Exception as e:
-        logger.error(f"Unexpected Twilio error: {str(e)}")
-        raise HTTPException(
-            status_code=status.HTTP_502_BAD_GATEWAY,
-            detail="Failed to dispatch SMS verification code.",
-        )
-
-
 @app.get("/health")
 async def health_check():
     return {"status": "ok"}
@@ -268,10 +171,10 @@ async def send_otp(
     Login Step 2 (SMS 2FA):
     1. Authenticate user via Supabase access token.
     2. Retrieve user's phone from profiles table.
-    3. Enforce rate limit: max 3 requests per user per 10 minutes.
+    3. Enforce rate limit using otp_codes: max 3 OTPs/hour and >= 60s between sends.
     4. Generate secure 6-digit OTP with secrets.randbelow.
     5. Store only the HMAC-SHA256 hash (never plaintext) with 5-minute expiry.
-    6. Send SMS via TextBee (your Android phone as gateway).
+    6. Send SMS via Fast2SMS (or return demo_code when OTP_SMS_PROVIDER=demo).
     """
     body_token = payload.access_token if payload else None
     user = await get_current_user(authorization=authorization, body_token=body_token)
@@ -285,57 +188,63 @@ async def send_otp(
             detail="User profile not found. Please register first."
         )
 
-    phone = profile_res.data.get("phone", "").strip()
+    phone = (profile_res.data.get("phone") or "").strip()
     if not phone:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="No phone number registered for this user."
         )
 
-    # 2. Rate limit: max 3 OTPs per user per 10 minutes
-    ten_minutes_ago = (datetime.now(timezone.utc) - timedelta(minutes=10)).isoformat()
-    recent_res = supabase.table("otp_codes") \
-        .select("id, created_at") \
-        .eq("user_id", user_id) \
-        .gte("created_at", ten_minutes_ago) \
+    # 2. Rate limit via otp_codes: max 3 OTPs per hour and at least 60s between sends
+    now_utc = datetime.now(timezone.utc)
+    one_hour_ago = (now_utc - timedelta(hours=1)).isoformat()
+    recent_res = (
+        supabase.table("otp_codes")
+        .select("id, created_at")
+        .eq("user_id", user_id)
+        .gte("created_at", one_hour_ago)
+        .order("created_at", desc=True)
         .execute()
+    )
+    recent_rows = (recent_res.data if recent_res else None) or []
 
-    if recent_res and recent_res.data and len(recent_res.data) >= 3:
+    if len(recent_rows) >= 3:
         raise HTTPException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-            detail="Rate limit exceeded. Maximum 3 verification codes allowed per 10 minutes."
+            detail="Too many verification codes requested. Please try again in an hour (maximum 3 per hour)."
         )
+
+    if recent_rows:
+        latest_created_raw = recent_rows[0].get("created_at")
+        if latest_created_raw:
+            latest_dt = datetime.fromisoformat(str(latest_created_raw).replace("Z", "+00:00"))
+            elapsed = (now_utc - latest_dt).total_seconds()
+            if elapsed < 60:
+                wait_sec = max(1, int(60 - elapsed))
+                raise HTTPException(
+                    status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                    detail=f"Please wait {wait_sec} seconds before requesting another verification code."
+                )
 
     # 3. Generate cryptographically secure 6-digit OTP (secrets.randbelow, never random)
     code_int = secrets.randbelow(1_000_000)
     code = f"{code_int:06d}"
 
-    # 4. Hash the code — plaintext code is NEVER stored, logged, or returned
+    # 4. Hash the code — plaintext code is NEVER stored or logged
     code_hash = hash_code(code)
-    expires_at = (datetime.now(timezone.utc) + timedelta(minutes=5)).isoformat()
+    expires_at = (now_utc + timedelta(minutes=5)).isoformat()
 
-    # 5. Send SMS or print to terminal in DEMO_MODE
-    if DEMO_MODE:
-        print("\n" + "=" * 50)
-        print("  [DEMO] DisasterOps OTP")
-        print(f"  Phone   : {phone}")
-        print(f"  Code    : {code}")
-        print("  Expires : 5 minutes")
-        print("=" * 50 + "\n")
-        textbee_msg_id = "demo-mode-no-sms"
-    else:
-        sms_message = f"Your DisasterOps verification code is: {code}. It expires in 5 minutes. Do not share this code."
-        if TWILIO_SID and TWILIO_TOKEN and TWILIO_FROM:
-            textbee_msg_id = await send_sms_via_twilio(phone, sms_message)
-        elif TEXTBEE_API_KEY and TEXTBEE_DEVICE_ID:
-            textbee_msg_id = await send_sms_via_textbee(phone, sms_message)
-        else:
-            raise HTTPException(
-                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-                detail="SMS delivery service is not configured (set DEMO_MODE=true or Twilio credentials).",
-            )
+    # 5. Send SMS via configured provider (demo or fast2sms)
+    sms_message = f"DisasterOps verification code: {code}. Valid for 5 minutes. Do not share."
+    try:
+        provider_ref = await send_otp_sms(phone, sms_message)
+    except SmsError:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="Could not send SMS. Please try again."
+        )
 
-    # 6. Persist hash + tracking ID (textbee_sid reuses the twilio_sid column)
+    # 6. Persist hash + tracking ID (reusing existing twilio_sid column in otp_codes)
     try:
         supabase.table("otp_codes").insert({
             "user_id": user_id,
@@ -343,25 +252,30 @@ async def send_otp(
             "expires_at": expires_at,
             "attempts": 0,
             "used": False,
-            "twilio_sid": textbee_msg_id  # column reused for TextBee message ID
+            "twilio_sid": provider_ref
         }).execute()
     except Exception as e:
-        logger.error(f"Failed to save OTP record: {str(e)}")
+        logger.error(f"Failed to save OTP record: {type(e).__name__}")
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Failed to record OTP verification state."
         )
 
-    # Mask phone for response (e.g. +91*****4321)
+    # Mask phone for response (e.g. +91******4321)
     masked_phone = phone
     if len(phone) > 6:
         masked_phone = f"{phone[:3]}{'*' * (len(phone) - 7)}{phone[-4:]}"
 
-    return {
+    response_payload: Dict[str, Any] = {
+        "sent": True,
         "success": True,
         "message": f"Verification code sent to {masked_phone}",
-        "expires_in_seconds": 300
+        "expires_in_seconds": 300,
     }
+    if get_otp_provider() == "demo":
+        response_payload["demo_code"] = code
+
+    return response_payload
 
 
 @app.post("/otp/verify")

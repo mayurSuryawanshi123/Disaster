@@ -41,7 +41,11 @@ def _get_supabase():
 
 def _sanitize_inputs_for_json(features: Dict[str, Any]) -> Dict[str, Any]:
     """Store concise, JSON-safe feature snapshot without huge quake raw lists."""
-    snapshot = {k: v for k, v in features.items() if k != "recent_earthquakes"}
+    snapshot = {
+        k: v
+        for k, v in features.items()
+        if k != "recent_earthquakes" and (k != "simulated" or bool(v))
+    }
     snapshot["recent_earthquakes_count"] = len(features.get("recent_earthquakes") or [])
     return snapshot
 
@@ -75,6 +79,9 @@ async def record_skipped_prediction_run(supabase, reason: str) -> Dict[str, Any]
 async def run_predictions(
     supabase,
     fetch_quakes_fn: Optional[Callable[[datetime], Any]] = None,
+    *,
+    ignore_alert_cooldown: bool = False,
+    force_simulated_alerts: bool = False,
 ) -> Dict[str, Any]:
     """
     Execute a full rule-based prediction pass across all ready talukas.
@@ -226,6 +233,23 @@ async def run_predictions(
                 }
             ).eq("id", run_id).execute()
 
+        # 6. Consume alert_events outbox to create alerts & notifications
+        try:
+            from api.alerts import process_alert_events
+        except ImportError:
+            from alerts import process_alert_events
+
+        alert_summary: Dict[str, Any] = {}
+        try:
+            alert_summary = await process_alert_events(
+                supabase,
+                ignore_cooldown=ignore_alert_cooldown,
+                is_simulated=force_simulated_alerts,
+            )
+        except Exception as alert_err:
+            logger.error(f"Alert processing failed: {type(alert_err).__name__}: {alert_err}")
+            alert_summary = {"error": str(alert_err)}
+
         duration = round(time.monotonic() - t0, 2)
         logger.info(
             f"Prediction run {run_id}: status={run_status}, predictions={len(inserted_predictions)}, alerts={alerts_queued}, duration={duration}s"
@@ -238,6 +262,7 @@ async def run_predictions(
             "talukas_skipped": len(skipped_talukas),
             "predictions_created": len(inserted_predictions),
             "alerts_queued": alerts_queued,
+            "alerts": alert_summary,
             "duration_seconds": duration,
             "error": err_msg,
         }
