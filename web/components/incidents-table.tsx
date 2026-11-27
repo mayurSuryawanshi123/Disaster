@@ -39,6 +39,8 @@ interface IncidentRow {
   type: DisasterType;
   severity: SeverityLevel;
   status: IncidentStatus;
+  is_guest?: boolean;
+  guest_category?: string | null;
   created_at: string;
   talukas: {
     id: string;
@@ -245,6 +247,11 @@ export function IncidentsTable({
                   >
                     {incident.title}
                   </Link>
+                  {incident.is_guest && (
+                    <span className="ml-2 inline-flex items-center rounded-[4px] border border-amber-200 bg-amber-50 px-1.5 py-0.5 text-[11px] font-medium text-amber-800">
+                      Guest SOS (unverified)
+                    </span>
+                  )}
                 </DataTableCell>
                 <DataTableCell className="text-zinc-600">
                   {incident.talukas?.name || "—"}

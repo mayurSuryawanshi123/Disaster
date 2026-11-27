@@ -102,12 +102,39 @@ Open `http://localhost:3000`.
 
 ## Demo Checklist (College Project Submission)
 
-1. Run `supabase/migrations/008_alerts.sql` and `supabase/seed/marathi_names.sql` in the Supabase SQL Editor (and review/proofread `marathi_names.sql` with a Marathi speaker).
-2. Create **3–5 consenting test users** registered in different talukas (e.g., Karvir, Mulshi, Baramati, Satara, Pandharpur) via `/register` (selecting their home taluka, preferred language, and valid `+91` Indian mobile numbers).
-3. Keep `OTP_SMS_PROVIDER=demo` and `ALERT_SMS_PROVIDER=demo` during development and rehearsal.
-4. Before the live demo, set `FAST2SMS_API_KEY` on Render, top up Fast2SMS balance, set `SMS_ALLOWLIST` strictly to your team's 10-digit test numbers, and switch `OTP_SMS_PROVIDER=fast2sms` and `ALERT_SMS_PROVIDER=fast2sms`.
-5. Use `/admin` (or `/dashboard/admin`) → **Simulate critical flood** to demonstrate live prediction escalation, Critical banner, Realtime bell count update, and SMS delivery; click **Clear simulation** afterwards to leave zero fake rows behind.
-6. Switch `OTP_SMS_PROVIDER=demo` and `ALERT_SMS_PROVIDER=demo` back after the demo to avoid unintended SMS spend.
+1. Run `supabase/migrations/008_alerts.sql`, `supabase/seed/marathi_names.sql`, and `supabase/migrations/009_public_views.sql` in the Supabase SQL Editor (and review/proofread `marathi_names.sql` with a Marathi speaker).
+2. Verify `/public` loads without logging in, defaults to Marathi (`?lang=mr`), switches cleanly to English (`?lang=en`), and keeps links working cleanly without cookies or `localStorage`.
+3. Create **3–5 consenting test users** registered in different talukas (e.g., Karvir, Mulshi, Baramati, Satara, Pandharpur) via `/register` (selecting their home taluka, preferred language, and valid `+91` Indian mobile numbers).
+4. Keep `OTP_SMS_PROVIDER=demo` and `ALERT_SMS_PROVIDER=demo` during development and rehearsal.
+5. Before the live demo, set `FAST2SMS_API_KEY` on Render, top up Fast2SMS balance, set `SMS_ALLOWLIST` strictly to your team's 10-digit test numbers, and switch `OTP_SMS_PROVIDER=fast2sms` and `ALERT_SMS_PROVIDER=fast2sms`.
+6. Use `/admin` (or `/dashboard/admin`) → **Simulate critical flood** to demonstrate live prediction escalation, Critical banner, Realtime bell count update, and SMS delivery; click **Clear simulation** afterwards to leave zero fake rows behind.
+7. Switch `OTP_SMS_PROVIDER=demo` and `ALERT_SMS_PROVIDER=demo` back after the demo to avoid unintended SMS spend.
+
+---
+
+## Public Citizen Portal (`/public`)
+
+The unauthenticated citizen portal exposes strictly safe, read-only database views (`supabase/migrations/009_public_views.sql`) queried via the `anon` key with a 60-second Next.js cache (`unstable_cache`):
+
+- **Read-only Views (`GRANT SELECT ... TO anon, authenticated` only)**:
+  - `public_risk_latest`: newest hazard prediction per `(taluka, type)`, excluding simulated rows.
+  - `public_alerts_active`: sent, non-expired, non-cancelled alerts without internal notes or `created_by`.
+  - `public_shelters`: active shelters only; omits `contact_phone` unless `shelters.show_public_contact = true`.
+  - `public_incidents_verified`: verified/in-progress non-guest incidents only, with `lat`/`lon` rounded to 2 decimal places (~1.1 km) and no free-text title, description, photo, or reporter info.
+  - `public_weather_latest`: per-taluka weather & 24–72h rainfall forecast.
+  - `public_status`: last prediction and weather ingestion timestamps.
+- **Guest SOS (`/public/sos` → `POST /api/public/sos` → FastAPI `/internal/public/sos`)**:
+  - Salted SHA-256 IP-hash rate limiting (`3/hour` and `10/day` per IP hash via `sos_rate_events`, auto-pruned after 7 days), global `100/hour` circuit breaker, silent honeypot field, HTML tag stripping, URL rejection, and optional Cloudflare Turnstile verification (active only when both `TURNSTILE_SECRET_KEY` and `NEXT_PUBLIC_TURNSTILE_SITE_KEY` are configured).
+  - Guest reports are saved with `is_guest = true`, `reporter_id = NULL`, and `status = 'reported'`; `guest_contact_phone` is visible only to `authority` / `admin` on `/dashboard/incidents/[id]` and never appears on public pages.
+- **Shelter Geolocation Privacy (`/public/shelters`)**:
+  - "Find nearest shelter" computes Haversine distance strictly inside the visitor's browser; coordinates are never sent to the server, logged, or stored.
+
+### Public Portal Screenshot Checklist
+- `/public?lang=mr` & `/public?lang=en` (status strip, division counts, active alert banner)
+- `/public/map` (interactive risk circles, district boundaries, shelters toggle, tap detail drawer)
+- `/public/risk` & `/public/taluka/[id]` (58-taluka filterable table + 6-hazard & 24–72h weather breakdown)
+- `/public/shelters` (nearest shelter sorting + privacy note)
+- `/public/sos` (112 warning + guest report confirmation) & `/dashboard/incidents` (`Guest SOS (unverified)` badge)
 
 ---
 
@@ -135,6 +162,9 @@ Open `http://localhost:3000`.
    - `NEXT_PUBLIC_SUPABASE_ANON_KEY`: Your Supabase public `anon` key
    - `NEXT_PUBLIC_API_URL`: Your Render service URL with no trailing slash (e.g. `https://disasterops-api.onrender.com`)
    - `MFA_SECRET`: Exact same 64-char hex value configured on Render
+   - `SOS_IP_SALT`: Random 64-char hex salt for SHA-256 IP hashing in `/api/public/sos`
+   - `NEXT_PUBLIC_TURNSTILE_SITE_KEY`: *(Optional)* Cloudflare Turnstile site key
+   - `TURNSTILE_SECRET_KEY`: *(Optional)* Cloudflare Turnstile secret key (must be paired with site key)
 4. Deploy. Once Vercel assigns your production domain, add it to `ALLOWED_ORIGINS` in Render and redeploy Render if needed.
 
 ### 3. GitHub Actions Scheduler & CI

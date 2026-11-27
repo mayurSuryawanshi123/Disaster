@@ -90,3 +90,78 @@ export const manualAlertSchema = z.object({
     .refine((val) => !Number.isNaN(Date.parse(val)), "Invalid expiry timestamp."),
   title: z.string().trim().max(160).optional(),
 });
+
+export const GUEST_SOS_TYPES = [
+  "flood",
+  "landslide",
+  "fire",
+  "medical",
+  "trapped_person",
+  "other",
+] as const;
+export type GuestSosType = (typeof GUEST_SOS_TYPES)[number];
+
+const URL_IN_TEXT_REGEX =
+  /(https?:\/\/|www\.|[a-z0-9-]+\.(com|in|org|net|io|co|me|info|biz|ly)(\/|\b))/i;
+
+export function stripHtmlTags(raw: string): string {
+  return (raw || "")
+    .replace(/<[^>]*>/g, " ")
+    .replace(/[<>]/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+export const guestSosSchema = z
+  .object({
+    type: z.enum(GUEST_SOS_TYPES, {
+      message: "Please select an emergency type.",
+    }),
+    description: z
+      .string()
+      .transform((val) => stripHtmlTags(val))
+      .refine((val) => val.length >= 5, "Please provide a short description (at least 5 characters).")
+      .refine((val) => val.length <= 300, "Description must be 300 characters or less.")
+      .refine(
+        (val) => !URL_IN_TEXT_REGEX.test(val),
+        "Links and URLs are not allowed in emergency descriptions."
+      ),
+    taluka_id: z
+      .string()
+      .uuid("Please select a valid taluka.")
+      .optional()
+      .or(z.literal("")),
+    lat: z
+      .number()
+      .min(15.0, "Latitude must be within Pune Division (15.0 to 20.5).")
+      .max(20.5, "Latitude must be within Pune Division (15.0 to 20.5).")
+      .nullable()
+      .optional(),
+    lon: z
+      .number()
+      .min(72.5, "Longitude must be within Pune Division (72.5 to 77.5).")
+      .max(77.5, "Longitude must be within Pune Division (72.5 to 77.5).")
+      .nullable()
+      .optional(),
+    contact_phone: z
+      .string()
+      .trim()
+      .optional()
+      .or(z.literal(""))
+      .refine(
+        (val) => !val || normalizeIndianPhone(val) !== null,
+        "Enter a valid 10-digit Indian mobile number or leave blank."
+      )
+      .transform((val) => (val ? (normalizeIndianPhone(val) as string) : null)),
+    honeypot: z.string().max(200).optional().default(""),
+    turnstile_token: z.string().max(4096).optional().default(""),
+  })
+  .refine(
+    (d) =>
+      Boolean(d.taluka_id) ||
+      (typeof d.lat === "number" && typeof d.lon === "number"),
+    {
+      message: "Select a taluka or provide your GPS location.",
+      path: ["taluka_id"],
+    }
+  );

@@ -28,3 +28,4 @@ services:
         sync: false
       - key: SMS_ALLOWLIST
         sync: false
+      # SOS_IP_SALT and TURNSTILE_* are Vercel frontend env vars (see web/.env.example)

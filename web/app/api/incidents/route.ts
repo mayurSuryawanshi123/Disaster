@@ -68,6 +68,8 @@ export async function GET(request: Request) {
       lon,
       photo_url,
       status,
+      is_guest,
+      guest_category,
       created_at,
       updated_at,
       talukas (

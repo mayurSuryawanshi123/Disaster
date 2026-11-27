@@ -234,14 +234,20 @@ async def send_otp(
     code_hash = hash_code(code)
     expires_at = (now_utc + timedelta(minutes=5)).isoformat()
 
-    # 5. Send SMS via configured provider (demo or fast2sms)
+    # 5. Send verification code via configured provider (demo, fast2sms, or whatsapp)
+    otp_provider = get_otp_provider()
     sms_message = f"DisasterOps verification code: {code}. Valid for 5 minutes. Do not share."
     try:
-        provider_ref = await send_otp_sms(phone, sms_message)
+        provider_ref = await send_otp_sms(phone, sms_message, code=code)
     except SmsError:
+        err_msg = (
+            "Could not send WhatsApp verification code. Please try again."
+            if otp_provider == "whatsapp"
+            else "Could not send SMS. Please try again."
+        )
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,
-            detail="Could not send SMS. Please try again."
+            detail=err_msg,
         )
 
     # 6. Persist hash + tracking ID (reusing existing twilio_sid column in otp_codes)
@@ -266,13 +272,25 @@ async def send_otp(
     if len(phone) > 6:
         masked_phone = f"{phone[:3]}{'*' * (len(phone) - 7)}{phone[-4:]}"
 
+    channel = (
+        "whatsapp"
+        if otp_provider == "whatsapp"
+        else ("demo" if otp_provider == "demo" else "sms")
+    )
+    msg_label = (
+        f"Verification code sent via WhatsApp to {masked_phone}"
+        if otp_provider == "whatsapp"
+        else f"Verification code sent to {masked_phone}"
+    )
+
     response_payload: Dict[str, Any] = {
         "sent": True,
         "success": True,
-        "message": f"Verification code sent to {masked_phone}",
+        "channel": channel,
+        "message": msg_label,
         "expires_in_seconds": 300,
     }
-    if get_otp_provider() == "demo":
+    if otp_provider == "demo":
         response_payload["demo_code"] = code
 
     return response_payload
@@ -532,3 +550,132 @@ async def internal_latest_prediction_run(
     row = res.data[0] if res and res.data else None
     latest_at = (row.get("finished_at") or row.get("started_at")) if row else None
     return {"latest_at": latest_at}
+
+
+class InternalGuestSosRequest(BaseModel):
+    ip_hash: str = Field(..., min_length=16, max_length=128)
+    guest_category: str
+    description: str = Field(..., min_length=5, max_length=300)
+    taluka_id: str
+    lat: Optional[float] = None
+    lon: Optional[float] = None
+    guest_contact_phone: Optional[str] = None
+
+
+_GUEST_SOS_CATEGORY_MAP = {
+    "flood": ("flood", "Flood Emergency"),
+    "landslide": ("landslide", "Landslide Emergency"),
+    "fire": ("fire", "Fire Emergency"),
+    "medical": ("other", "Medical Emergency"),
+    "trapped_person": ("other", "Trapped Person"),
+    "other": ("other", "Emergency Report"),
+}
+
+
+@app.post("/internal/public/sos")
+async def internal_create_guest_sos(
+    payload: InternalGuestSosRequest,
+    x_internal_token: Optional[str] = Header(None, alias="X-Internal-Token"),
+):
+    """
+    Create an unverified Guest SOS incident via service-role client after enforcing:
+    1) 7-day cleanup of sos_rate_events
+    2) Global circuit breaker (> 100 guest SOS in the last hour)
+    3) Per-ip_hash rate limits (max 3/hour and 10/day)
+    Never stores raw IPs and never generates public alerts, notifications, or SMS.
+    """
+    _verify_internal_token(x_internal_token)
+    if not supabase:
+        raise HTTPException(status_code=500, detail="Supabase client is not configured.")
+
+    if payload.guest_category not in _GUEST_SOS_CATEGORY_MAP:
+        raise HTTPException(status_code=400, detail="Invalid emergency type.")
+
+    now_utc = datetime.now(timezone.utc)
+    seven_days_ago = (now_utc - timedelta(days=7)).isoformat()
+    one_hour_ago = (now_utc - timedelta(hours=1)).isoformat()
+    one_day_ago = (now_utc - timedelta(hours=24)).isoformat()
+
+    # Best-effort pruning of stale rate-limit records older than 7 days
+    try:
+        supabase.table("sos_rate_events").delete().lt("created_at", seven_days_ago).execute()
+    except Exception:
+        pass
+
+    # Global circuit breaker (> 100 guest SOS in 1 hour)
+    global_res = (
+        supabase.table("sos_rate_events")
+        .select("id")
+        .gte("created_at", one_hour_ago)
+        .execute()
+    )
+    if len(global_res.data or []) >= 100:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="High volume of emergency requests right now. Please call 112 immediately.",
+        )
+
+    # Per-IP-hash hourly & daily limits (max 3/hr, 10/day)
+    ip_day_res = (
+        supabase.table("sos_rate_events")
+        .select("id, created_at")
+        .eq("ip_hash", payload.ip_hash)
+        .gte("created_at", one_day_ago)
+        .execute()
+    )
+    day_rows = ip_day_res.data or []
+    hour_count = sum(1 for r in day_rows if str(r.get("created_at") or "") >= one_hour_ago)
+    if hour_count >= 3:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Too many emergency reports from this connection (max 3 per hour). Call 112 for urgent help.",
+        )
+    if len(day_rows) >= 10:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Daily report limit reached (max 10 per day). Call 112 for urgent help.",
+        )
+
+    # Verify target taluka exists
+    taluka_res = (
+        supabase.table("talukas")
+        .select("id, name")
+        .eq("id", payload.taluka_id)
+        .maybe_single()
+        .execute()
+    )
+    if not taluka_res or not taluka_res.data:
+        raise HTTPException(status_code=400, detail="Selected taluka does not exist.")
+
+    mapped_type, label = _GUEST_SOS_CATEGORY_MAP[payload.guest_category]
+    title = f"Guest SOS: {label} ({taluka_res.data['name']})"[:150]
+
+    # Record rate-limit event and insert incident (reporter_id=None, is_guest=True, status='reported')
+    supabase.table("sos_rate_events").insert({"ip_hash": payload.ip_hash}).execute()
+
+    inc_res = (
+        supabase.table("incidents")
+        .insert(
+            {
+                "reporter_id": None,
+                "taluka_id": payload.taluka_id,
+                "type": mapped_type,
+                "severity": "high",
+                "title": title,
+                "description": payload.description,
+                "lat": payload.lat,
+                "lon": payload.lon,
+                "photo_url": None,
+                "status": "reported",
+                "is_guest": True,
+                "guest_category": payload.guest_category,
+                "guest_contact_phone": payload.guest_contact_phone,
+            }
+        )
+        .execute()
+    )
+    created = (inc_res.data or [None])[0]
+    if not created:
+        raise HTTPException(status_code=500, detail="Failed to store SOS report.")
+
+    return {"received": True, "incident_id": created["id"]}

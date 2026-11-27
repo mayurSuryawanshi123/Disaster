@@ -169,6 +169,13 @@ function LoginForm() {
                 >
                   Register
                 </Link>
+                {" · "}
+                <Link
+                  href="/public"
+                  className="font-medium text-zinc-900 underline underline-offset-4 rounded-[4px]"
+                >
+                  Public portal
+                </Link>
               </p>
             </form>
           </CardContent>

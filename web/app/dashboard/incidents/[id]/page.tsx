@@ -168,7 +168,12 @@ export default async function IncidentDetailPage({
             incident.created_at
           )} IST`}
           actions={
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              {incident.is_guest && (
+                <span className="inline-flex items-center rounded-[4px] border border-amber-200 bg-amber-50 px-2 py-0.5 text-xs font-medium text-amber-800">
+                  Guest SOS (unverified)
+                </span>
+              )}
               <SeverityBadge severity={incident.severity as SeverityLevel} />
               <StatusBadge status={incident.status as IncidentStatus} />
             </div>
@@ -187,6 +192,28 @@ export default async function IncidentDetailPage({
               <p className="text-sm text-zinc-800 whitespace-pre-wrap leading-relaxed">
                 {incident.description}
               </p>
+
+              {canManageStatus && incident.is_guest && (
+                <div className="rounded-[6px] border border-amber-200 bg-amber-50/70 px-3 py-2.5 text-xs text-amber-950 space-y-1">
+                  <div className="font-semibold">Guest SOS Details (Authorities Only)</div>
+                  {incident.guest_category && (
+                    <div>Category: {incident.guest_category}</div>
+                  )}
+                  <div>
+                    Callback Phone:{" "}
+                    {incident.guest_contact_phone ? (
+                      <a
+                        href={`tel:${incident.guest_contact_phone}`}
+                        className="font-medium underline underline-offset-2"
+                      >
+                        {incident.guest_contact_phone}
+                      </a>
+                    ) : (
+                      "Not provided"
+                    )}
+                  </div>
+                </div>
+              )}
 
               {incident.photo_url && (
                 <div className="pt-4 border-t border-zinc-200 space-y-2">
