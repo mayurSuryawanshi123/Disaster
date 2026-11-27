@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import Link from "next/link";
 import { Plus, UserPlus, UserMinus, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -17,6 +18,7 @@ import {
   createTeamSchema,
   teamMemberSchema,
 } from "@/lib/resources";
+import { roleHasPermission } from "@/lib/permissions";
 import { UserRole } from "@/lib/rbac";
 
 export interface TeamMemberInfo {
@@ -69,7 +71,8 @@ export function TeamsView({
   talukas,
   userRole,
 }: TeamsViewProps) {
-  const canManage = userRole === "authority" || userRole === "admin";
+  const canManage = roleHasPermission(userRole, "teams.manage");
+  const canCreateTask = roleHasPermission(userRole, "tasks.create");
   const [teams, setTeams] = React.useState<RescueTeamRow[]>(initialTeams);
   const [volunteers, setVolunteers] = React.useState<VolunteerOption[]>(initialVolunteers);
   const [districtFilter, setDistrictFilter] = React.useState("");
@@ -265,18 +268,28 @@ export function TeamsView({
         title="Rescue Teams"
         description="Active field response units, specialities, base talukas, and assigned volunteers"
         actions={
-          canManage && (
-            <Button
-              size="sm"
-              onClick={() => {
-                setCreateErr(null);
-                setCreateOpen(true);
-              }}
-            >
-              <Plus className="h-3.5 w-3.5" strokeWidth={1.75} />
-              <span>Create team</span>
-            </Button>
-          )
+          <div className="flex items-center gap-2">
+            {canCreateTask && (
+              <Link
+                href={`/dashboard/tasks/new?type=rescue${teams[0] ? `&team_id=${encodeURIComponent(teams[0].id)}&taluka_id=${encodeURIComponent(teams[0].taluka_id)}` : ""}`}
+                className="inline-flex h-8 items-center rounded-[6px] border border-zinc-200 bg-white px-3 text-xs font-medium text-zinc-800 hover:bg-zinc-50"
+              >
+                Create task
+              </Link>
+            )}
+            {canManage && (
+              <Button
+                size="sm"
+                onClick={() => {
+                  setCreateErr(null);
+                  setCreateOpen(true);
+                }}
+              >
+                <Plus className="h-3.5 w-3.5" strokeWidth={1.75} />
+                <span>Create team</span>
+              </Button>
+            )}
+          </div>
         }
       />
 

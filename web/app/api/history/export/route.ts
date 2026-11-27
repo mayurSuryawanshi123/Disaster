@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { getVerifiedUserContext } from "@/lib/auth-server";
+import { getVerifiedUserContext, hasPermission } from "@/lib/auth-server";
 import { writeAuditLog } from "@/lib/audit";
 import { DISASTER_TYPES, DisasterType } from "@/lib/incidents";
 import { formatIST, RiskLevel } from "@/lib/risk-data";
@@ -21,10 +21,9 @@ export async function GET(request: Request) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
-  // Authority & Admin only
-  if (ctx.role !== "authority" && ctx.role !== "admin") {
+  if (!hasPermission(ctx, "incidents.view_all")) {
     return NextResponse.json(
-      { error: "Forbidden: only authority or admin users can export history CSV." },
+      { error: "Forbidden: incidents.view_all permission required to export history CSV." },
       { status: 403 }
     );
   }

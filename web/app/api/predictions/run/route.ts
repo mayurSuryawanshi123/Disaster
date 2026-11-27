@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { getVerifiedUserContext } from "@/lib/auth-server";
+import { getVerifiedUserContext, hasPermission } from "@/lib/auth-server";
 import { getApiBaseUrl } from "@/lib/api-url";
 
 export async function POST() {
@@ -8,9 +8,9 @@ export async function POST() {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
-  if (ctx.role !== "admin") {
+  if (!hasPermission(ctx, "predictions.run")) {
     return NextResponse.json(
-      { error: "Forbidden: admin role required." },
+      { error: "Forbidden: predictions.run permission required." },
       { status: 403 }
     );
   }

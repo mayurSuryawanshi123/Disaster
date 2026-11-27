@@ -1,0 +1,20 @@
+[
+  {
+    "email": "officer.kolhapur@example.com",
+    "full_name": "Test Officer Kolhapur",
+    "phone": "+91XXXXXXXXXX",
+    "role": "officer",
+    "home_taluka": "Karvir",
+    "scope_districts": ["Kolhapur"],
+    "preferred_language": "mr"
+  },
+  {
+    "email": "officer.pune@example.com",
+    "full_name": "Test Officer Pune",
+    "phone": "+91XXXXXXXXXX",
+    "role": "officer",
+    "home_taluka": "Haveli",
+    "scope_districts": ["Pune"],
+    "preferred_language": "mr"
+  }
+]

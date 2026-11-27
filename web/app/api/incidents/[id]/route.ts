@@ -1,6 +1,10 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { getVerifiedUserContext } from "@/lib/auth-server";
+import {
+  getVerifiedUserContext,
+  hasPermission,
+  isTalukaInCtxScope,
+} from "@/lib/auth-server";
 import { writeAuditLog } from "@/lib/audit";
 import { updateIncidentStatusSchema } from "@/lib/incidents";
 
@@ -70,10 +74,10 @@ export async function PATCH(
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
-  // Strict server-side RBAC check: never trust client UI
-  if (ctx.role !== "authority" && ctx.role !== "admin") {
+  // Strict server-side RBAC + scope check: never trust client UI
+  if (!hasPermission(ctx, "incidents.verify")) {
     return NextResponse.json(
-      { error: "Forbidden: only authority or admin can update incident status." },
+      { error: "Forbidden: incidents.verify permission required." },
       { status: 403 }
     );
   }
@@ -101,15 +105,25 @@ export async function PATCH(
 
   const { status: newStatus, note } = parsed.data;
 
-  // Fetch existing incident to capture old_status
+  // Fetch existing incident to capture old_status & scope
   const { data: existing, error: fetchError } = await ctx.supabase
     .from("incidents")
-    .select("id, status")
+    .select("id, status, taluka_id, talukas(district_id)")
     .eq("id", params.id)
     .single();
 
   if (fetchError || !existing) {
     return NextResponse.json({ error: "Incident not found." }, { status: 404 });
+  }
+
+  const incDistrictId =
+    (existing.talukas as unknown as { district_id?: string } | null)?.district_id ??
+    null;
+  if (!isTalukaInCtxScope(ctx, existing.taluka_id, incDistrictId)) {
+    return NextResponse.json(
+      { error: "Forbidden: incident is outside your assigned district/taluka scope." },
+      { status: 403 }
+    );
   }
 
   const oldStatus = existing.status;

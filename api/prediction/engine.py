@@ -307,7 +307,7 @@ async def run_predict_endpoint(
 
 @router.post("/run-admin")
 async def run_predict_admin_endpoint(authorization: Optional[str] = Header(None)):
-    """Trigger rule-based prediction run from UI (admin only)."""
+    """Trigger rule-based prediction run from UI (authority and admin)."""
     supabase = _get_supabase()
     if not authorization or not authorization.startswith("Bearer "):
         raise HTTPException(
@@ -334,16 +334,22 @@ async def run_predict_admin_endpoint(authorization: Optional[str] = Header(None)
 
     profile_res = (
         supabase.table("profiles")
-        .select("role")
+        .select("role, is_active")
         .eq("id", user_id)
         .single()
         .execute()
     )
-    role = (profile_res.data or {}).get("role") if profile_res else None
-    if role != "admin":
+    prof_data = profile_res.data if profile_res else None
+    if not prof_data or prof_data.get("is_active") is False:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Forbidden: admin role required.",
+            detail="Account suspended or missing.",
+        )
+    role = prof_data.get("role")
+    if role not in ("authority", "admin"):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Forbidden: authority or admin role required.",
         )
 
     return await run_predictions(supabase)

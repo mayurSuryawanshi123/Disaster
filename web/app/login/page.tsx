@@ -13,12 +13,15 @@ function LoginForm() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const isRegistered = searchParams.get("registered");
+  const isSuspended = searchParams.get("error") === "suspended";
 
   const [email, setEmail] = React.useState("");
   const [password, setPassword] = React.useState("");
   const [loading, setLoading] = React.useState(false);
   const [statusMessage, setStatusMessage] = React.useState<string | null>(null);
-  const [error, setError] = React.useState<string | null>(null);
+  const [error, setError] = React.useState<string | null>(
+    isSuspended ? "Account suspended. Contact your administrator." : null
+  );
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -67,6 +70,9 @@ function LoginForm() {
       const otpResult = await otpResponse.json().catch(() => ({}));
 
       if (!otpResponse.ok) {
+        if (otpResponse.status === 403) {
+          await supabase.auth.signOut();
+        }
         setStatusMessage(null);
         setError(otpResult.detail || "Could not send SMS. Please try again.");
         setLoading(false);

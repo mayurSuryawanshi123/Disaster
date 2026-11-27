@@ -1,5 +1,9 @@
 import { NextResponse } from "next/server";
-import { getVerifiedUserContext } from "@/lib/auth-server";
+import {
+  getVerifiedUserContext,
+  hasPermission,
+  isTalukaInCtxScope,
+} from "@/lib/auth-server";
 import { writeAuditLog } from "@/lib/audit";
 import { createShelterSchema, SHELTER_STATUSES, ShelterStatus } from "@/lib/resources";
 
@@ -15,7 +19,7 @@ export async function GET(request: Request) {
   const search = (searchParams.get("q") || "").trim().toLowerCase();
   const includeInactive =
     searchParams.get("include_inactive") === "true" &&
-    (ctx.role === "authority" || ctx.role === "admin");
+    hasPermission(ctx, "shelters.manage");
 
   let query = ctx.supabase
     .from("shelters")
@@ -90,9 +94,9 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
-  if (ctx.role !== "authority" && ctx.role !== "admin") {
+  if (!hasPermission(ctx, "shelters.manage")) {
     return NextResponse.json(
-      { error: "Forbidden: only authority or admin can create shelters." },
+      { error: "Forbidden: shelters.manage permission required." },
       { status: 403 }
     );
   }
@@ -116,12 +120,19 @@ export async function POST(request: Request) {
 
   const { data: taluka } = await ctx.supabase
     .from("talukas")
-    .select("id, name")
+    .select("id, name, district_id")
     .eq("id", input.taluka_id)
     .single();
 
   if (!taluka) {
     return NextResponse.json({ error: "Selected taluka does not exist." }, { status: 400 });
+  }
+
+  if (!isTalukaInCtxScope(ctx, input.taluka_id, taluka.district_id)) {
+    return NextResponse.json(
+      { error: "Forbidden: selected taluka is outside your assigned scope." },
+      { status: 403 }
+    );
   }
 
   const insertPayload: Record<string, unknown> = {

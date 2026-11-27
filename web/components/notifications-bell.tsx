@@ -139,10 +139,10 @@ export function NotificationsBell({
                     </div>
 
                     <p className="font-medium text-zinc-900 leading-relaxed">
-                      {rendered?.title || alert?.title || "DisasterOps"}
+                      {rendered?.title || alert?.title || n.title || "DisasterOps"}
                     </p>
                     <p className="text-zinc-600 line-clamp-2 leading-relaxed">
-                      {rendered?.message || alert?.message}
+                      {rendered?.message || alert?.message || n.body || ""}
                     </p>
                     {rendered?.note && (
                       <p className="text-[11px] text-zinc-500 leading-relaxed">

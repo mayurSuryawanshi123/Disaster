@@ -118,12 +118,21 @@ export async function middleware(request: NextRequest) {
     return NextResponse.redirect(verifyUrl);
   }
 
-  // Rule 3: Role is ALWAYS read server-side from profiles table in middleware, never trusted from client
+  // Rule 3: Role & active status are ALWAYS read server-side from profiles table in middleware
   const { data: profile } = await supabase
     .from("profiles")
-    .select("role")
+    .select("role, is_active")
     .eq("id", user.id)
     .single();
+
+  if (profile && (profile as { is_active?: boolean | null }).is_active === false) {
+    await supabase.auth.signOut();
+    const suspendedUrl = new URL("/login", request.url);
+    suspendedUrl.searchParams.set("error", "suspended");
+    const redirectRes = NextResponse.redirect(suspendedUrl);
+    redirectRes.cookies.delete("mfa");
+    return redirectRes;
+  }
 
   const userRole: UserRole = (profile?.role as UserRole) || "citizen";
 

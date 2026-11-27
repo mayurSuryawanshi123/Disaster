@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { getVerifiedUserContext } from "@/lib/auth-server";
+import { getVerifiedUserContext, hasPermission } from "@/lib/auth-server";
 import { adjustOccupancySchema } from "@/lib/resources";
 
 const uuidSchema = z.string().uuid();
@@ -14,9 +14,9 @@ export async function POST(
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
-  if (ctx.role !== "authority" && ctx.role !== "admin") {
+  if (!hasPermission(ctx, "shelters.update_occupancy")) {
     return NextResponse.json(
-      { error: "Forbidden: only authority or admin can adjust shelter occupancy." },
+      { error: "Forbidden: shelters.update_occupancy permission required." },
       { status: 403 }
     );
   }

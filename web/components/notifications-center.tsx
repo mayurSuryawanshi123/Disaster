@@ -139,10 +139,10 @@ export function NotificationsCenter({ userId }: { userId: string }) {
                     </div>
 
                     <p className="text-sm font-semibold text-zinc-900 leading-relaxed">
-                      {rendered?.title || alert?.title || "DisasterOps Alert"}
+                      {rendered?.title || alert?.title || item.title || "DisasterOps Notification"}
                     </p>
                     <p className="text-sm text-zinc-700 leading-relaxed">
-                      {rendered?.message || alert?.message}
+                      {rendered?.message || alert?.message || item.body || ""}
                     </p>
                     {rendered?.note && (
                       <p className="text-xs text-zinc-600 leading-relaxed">

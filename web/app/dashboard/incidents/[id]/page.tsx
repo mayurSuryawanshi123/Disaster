@@ -7,7 +7,8 @@ import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/com
 import { IncidentStatusForm } from "@/components/incident-status-form";
 import { IncidentResponseCard } from "@/components/incident-response-card";
 import type { AllocationRow } from "@/components/allocations-view";
-import { SeverityBadge, StatusBadge } from "@/components/shared/badges";
+import { RoleBadge, SeverityBadge, StatusBadge } from "@/components/shared/badges";
+import { roleHasPermission } from "@/lib/permissions";
 import { PageHeader } from "@/components/shared/page-header";
 import { formatDateTimeIST } from "@/lib/format";
 import {
@@ -77,7 +78,8 @@ export default async function IncidentDetailPage({
     .eq("incident_id", params.id)
     .order("created_at", { ascending: true });
 
-  const canManageStatus = userRole === "authority" || userRole === "admin";
+  const canManageStatus = roleHasPermission(userRole, "incidents.verify");
+  const canCreateTask = roleHasPermission(userRole, "tasks.create");
 
   const [
     { data: incidentAllocations },
@@ -169,6 +171,14 @@ export default async function IncidentDetailPage({
           )} IST`}
           actions={
             <div className="flex flex-wrap items-center gap-2">
+              {canCreateTask && (
+                <Link
+                  href={`/dashboard/tasks/new?incident_id=${encodeURIComponent(incident.id)}&taluka_id=${encodeURIComponent(incident.taluka_id)}&title=${encodeURIComponent(`Respond: ${incident.title}`)}`}
+                  className="inline-flex h-8 items-center rounded-[6px] bg-zinc-900 px-3 text-xs font-medium text-white hover:bg-zinc-800"
+                >
+                  Create task
+                </Link>
+              )}
               {incident.is_guest && (
                 <span className="inline-flex items-center rounded-[4px] border border-amber-200 bg-amber-50 px-2 py-0.5 text-xs font-medium text-amber-800">
                   Guest SOS (unverified)

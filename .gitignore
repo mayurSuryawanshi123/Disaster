@@ -41,3 +41,7 @@ Thumbs.db
 
 # Large / generated backtest artifacts
 backtest_report*.csv
+
+# Local test staff inputs (contains real emails/phones; never commit)
+scripts/test_staff.local.json
+scripts/*.local.json

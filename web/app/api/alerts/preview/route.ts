@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { getVerifiedUserContext } from "@/lib/auth-server";
+import { getVerifiedUserContext, hasPermission } from "@/lib/auth-server";
 import { getApiBaseUrl, signInternalServiceToken } from "@/lib/api-url";
 import { alertPreviewSchema } from "@/lib/validation";
 
@@ -8,9 +8,9 @@ export async function POST(request: Request) {
   if (!ctx) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
-  if (ctx.role !== "authority" && ctx.role !== "admin") {
+  if (!hasPermission(ctx, "alerts.create")) {
     return NextResponse.json(
-      { error: "Forbidden: authority or admin role required." },
+      { error: "Forbidden: alerts.create permission required." },
       { status: 403 }
     );
   }

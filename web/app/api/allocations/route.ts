@@ -1,5 +1,9 @@
 import { NextResponse } from "next/server";
-import { getVerifiedUserContext } from "@/lib/auth-server";
+import {
+  getVerifiedUserContext,
+  hasPermission,
+  isTalukaInCtxScope,
+} from "@/lib/auth-server";
 import { writeAuditLog } from "@/lib/audit";
 import {
   ALLOCATION_KINDS,
@@ -155,9 +159,14 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
-  if (ctx.role !== "authority" && ctx.role !== "admin") {
+  const canRequestOrApprove =
+    hasPermission(ctx, "resources.approve") ||
+    hasPermission(ctx, "resources.request") ||
+    hasPermission(ctx, "teams.assign");
+
+  if (!canRequestOrApprove) {
     return NextResponse.json(
-      { error: "Forbidden: only authority or admin can create allocations." },
+      { error: "Forbidden: resources.request or resources.approve permission required." },
       { status: 403 }
     );
   }
@@ -179,15 +188,25 @@ export async function POST(request: Request) {
 
   const input = parsed.data;
 
-  // Verify incident exists
+  // Verify incident exists & falls within actor's scope
   const { data: incident } = await ctx.supabase
     .from("incidents")
-    .select("id, title, status")
+    .select("id, title, status, taluka_id, talukas(district_id)")
     .eq("id", input.incident_id)
     .single();
 
   if (!incident) {
     return NextResponse.json({ error: "Incident not found." }, { status: 404 });
+  }
+
+  const incDistrictId =
+    (incident.talukas as unknown as { district_id?: string } | null)?.district_id ??
+    null;
+  if (!isTalukaInCtxScope(ctx, incident.taluka_id, incDistrictId)) {
+    return NextResponse.json(
+      { error: "Forbidden: target incident is outside your assigned scope." },
+      { status: 403 }
+    );
   }
 
   const insertPayload: Record<string, unknown> = {

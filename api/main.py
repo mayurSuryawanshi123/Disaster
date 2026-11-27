@@ -27,11 +27,13 @@ try:
     from api.ingest import router as ingest_router, init_ingest_router
     from api.prediction.engine import router as predict_router, init_predict_router
     from api.alerts import router as alerts_router, init_alerts_router
+    from api.users import router as users_router, init_users_router
     from api.sms import SmsError, get_otp_provider, send_otp_sms, validate_sms_config
 except ImportError:
     from ingest import router as ingest_router, init_ingest_router
     from prediction.engine import router as predict_router, init_predict_router
     from alerts import router as alerts_router, init_alerts_router
+    from users import router as users_router, init_users_router
     from sms import SmsError, get_otp_provider, send_otp_sms, validate_sms_config
 
 # Load environment variables from api/.env first, then fallback to root .env
@@ -97,6 +99,8 @@ init_predict_router(supabase)
 app.include_router(predict_router)
 init_alerts_router(supabase)
 app.include_router(alerts_router)
+init_users_router(supabase, JWT_SECRET)
+app.include_router(users_router)
 
 
 class VerifyRequest(BaseModel):
@@ -181,11 +185,17 @@ async def send_otp(
     user_id = str(user.id)
 
     # 1. Fetch user profile
-    profile_res = supabase.table("profiles").select("phone, full_name").eq("id", user_id).single().execute()
+    profile_res = supabase.table("profiles").select("phone, full_name, is_active").eq("id", user_id).single().execute()
     if not profile_res or not profile_res.data:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="User profile not found. Please register first."
+        )
+
+    if profile_res.data.get("is_active") is False:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Account suspended. Contact your administrator."
         )
 
     phone = (profile_res.data.get("phone") or "").strip()
@@ -234,20 +244,15 @@ async def send_otp(
     code_hash = hash_code(code)
     expires_at = (now_utc + timedelta(minutes=5)).isoformat()
 
-    # 5. Send verification code via configured provider (demo, fast2sms, or whatsapp)
+    # 5. Send verification code via configured SMS provider (demo or fast2sms)
     otp_provider = get_otp_provider()
     sms_message = f"DisasterOps verification code: {code}. Valid for 5 minutes. Do not share."
     try:
-        provider_ref = await send_otp_sms(phone, sms_message, code=code)
+        provider_ref = await send_otp_sms(phone, sms_message)
     except SmsError:
-        err_msg = (
-            "Could not send WhatsApp verification code. Please try again."
-            if otp_provider == "whatsapp"
-            else "Could not send SMS. Please try again."
-        )
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,
-            detail=err_msg,
+            detail="Could not send SMS. Please try again.",
         )
 
     # 6. Persist hash + tracking ID (reusing existing twilio_sid column in otp_codes)
@@ -272,16 +277,8 @@ async def send_otp(
     if len(phone) > 6:
         masked_phone = f"{phone[:3]}{'*' * (len(phone) - 7)}{phone[-4:]}"
 
-    channel = (
-        "whatsapp"
-        if otp_provider == "whatsapp"
-        else ("demo" if otp_provider == "demo" else "sms")
-    )
-    msg_label = (
-        f"Verification code sent via WhatsApp to {masked_phone}"
-        if otp_provider == "whatsapp"
-        else f"Verification code sent to {masked_phone}"
-    )
+    channel = "demo" if otp_provider == "demo" else "sms"
+    msg_label = f"Verification code sent to {masked_phone}"
 
     response_payload: Dict[str, Any] = {
         "sent": True,

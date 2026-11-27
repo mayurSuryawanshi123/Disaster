@@ -1,6 +1,10 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { getVerifiedUserContext } from "@/lib/auth-server";
+import {
+  getVerifiedUserContext,
+  hasPermission,
+  isTeamInCtxScope,
+} from "@/lib/auth-server";
 import { fetchUserProfileForTeam } from "@/lib/backend-internal";
 import { writeAuditLog } from "@/lib/audit";
 import { teamMemberSchema } from "@/lib/resources";
@@ -16,9 +20,9 @@ export async function POST(
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
-  if (ctx.role !== "authority" && ctx.role !== "admin") {
+  if (!hasPermission(ctx, "teams.manage")) {
     return NextResponse.json(
-      { error: "Forbidden: only authority or admin can manage team members." },
+      { error: "Forbidden: teams.manage permission required." },
       { status: 403 }
     );
   }
@@ -46,12 +50,22 @@ export async function POST(
 
   const { data: team } = await ctx.supabase
     .from("rescue_teams")
-    .select("id, name, is_active, member_count")
+    .select("id, name, taluka_id, is_active, member_count, talukas(district_id)")
     .eq("id", params.id)
     .single();
 
   if (!team || !team.is_active) {
     return NextResponse.json({ error: "Rescue team not found." }, { status: 404 });
+  }
+
+  const teamDistrictId =
+    (team.talukas as unknown as { district_id?: string } | null)?.district_id ??
+    null;
+  if (!isTeamInCtxScope(ctx, params.id, team.taluka_id, teamDistrictId)) {
+    return NextResponse.json(
+      { error: "Forbidden: rescue team is outside your assigned scope." },
+      { status: 403 }
+    );
   }
 
   const targetProfile = await fetchUserProfileForTeam(ctx.userId, user_id);
@@ -116,15 +130,34 @@ export async function DELETE(
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
-  if (ctx.role !== "authority" && ctx.role !== "admin") {
+  if (!hasPermission(ctx, "teams.manage")) {
     return NextResponse.json(
-      { error: "Forbidden: only authority or admin can remove team members." },
+      { error: "Forbidden: teams.manage permission required." },
       { status: 403 }
     );
   }
 
   if (!uuidSchema.safeParse(params.id).success) {
     return NextResponse.json({ error: "Invalid team ID." }, { status: 400 });
+  }
+
+  const { data: delTeam } = await ctx.supabase
+    .from("rescue_teams")
+    .select("id, taluka_id, talukas(district_id)")
+    .eq("id", params.id)
+    .single();
+
+  if (!delTeam) {
+    return NextResponse.json({ error: "Rescue team not found." }, { status: 404 });
+  }
+  const delDistrictId =
+    (delTeam.talukas as unknown as { district_id?: string } | null)?.district_id ??
+    null;
+  if (!isTeamInCtxScope(ctx, params.id, delTeam.taluka_id, delDistrictId)) {
+    return NextResponse.json(
+      { error: "Forbidden: rescue team is outside your assigned scope." },
+      { status: 403 }
+    );
   }
 
   const { searchParams } = new URL(request.url);

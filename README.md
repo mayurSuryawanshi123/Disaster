@@ -183,3 +183,38 @@ To protect `main` after the initial push:
 3. Enable **Require a pull request before merging**.
 4. Enable **Require status checks to pass before merging** and select `build-web` (from `Web CI`).
 5. Save changes and use feature branches (`git checkout -b feat/...`) for subsequent changes.
+
+---
+
+## Staff Roles, Scoped Permissions & Task Workflow (`010` & `011`)
+
+### Migration Order
+Run in the Supabase SQL Editor in strict sequence:
+1. `supabase/migrations/010a_role_enum.sql` *(adds `officer`, `shelter_manager`, `rescue_manager` to `user_role`)*
+2. `supabase/migrations/010_roles_permissions.sql` *(seeds `role_permissions`, creates `staff_scopes`, adds `is_active` / suspension fields, updates RLS + `has_permission()` / `in_scope_*()` helpers)*
+3. `supabase/migrations/011_tasks.sql` *(creates `tasks`, `task_events`, and workflow-enforced SQL RPCs)*
+
+### Permission Matrix Summary
+| Role | Scope | Permissions |
+| --- | --- | --- |
+| `admin` | Global | All 20 permissions (including `predictions.run`, `audit.view`, audited phone reveal, granting `admin`) |
+| `authority` | District(s) | All except `predictions.run` & `audit.view`; manages `officer`, `shelter_manager`, `rescue_manager`, `volunteer`, `citizen` in own district |
+| `officer` | District(s) | `incidents.view_all`, `incidents.verify`, `tasks.create`, `tasks.assign`, `tasks.view_all`, `resources.request`, `teams.assign` (+ read-only `/dashboard/users` in scope) |
+| `shelter_manager` | Shelter(s) / District | `shelters.manage`, `shelters.update_occupancy`, `resources.request`, `tasks.update_own`, `tasks.create` (`shelter_ops` & `supply_delivery` only) |
+| `rescue_manager` | Team(s) / District | `teams.manage`, `teams.assign`, `resources.request`, `tasks.update_own`, `tasks.create` (`rescue` & `medical` only) |
+| `volunteer` | Assigned tasks / team | `tasks.update_own` (`/dashboard/my-tasks`) |
+| `citizen` | Personal reports | Incident reporting, personal notifications, division monitoring |
+
+### Verification & Testing Guide
+- **Backend RBAC, Matrix Parity, Privilege Escalation & Task Workflow Tests**:
+  ```powershell
+  pytest -v tests/test_rbac_phase_a.py tests/test_roles_tasks.py tests/test_public_portal.py tests/test_predictions.py
+  ```
+- **Frontend Lint, Typecheck & Build**:
+  ```powershell
+  cd web; npm run lint; npx tsc --noEmit; npm run build
+  ```
+- **Manual End-to-End Role Setup**:
+  1. Register normal accounts via `/register` for test users (`officer`, `shelter_manager`, `rescue_manager`, `volunteer`).
+  2. Sign in as `admin`, open `/dashboard/users`, promote each user (with a reason) and assign their district/shelter/team scope rows.
+  3. Walk through `/dashboard` (Officer verification queue) → `/dashboard/tasks/new` → `/dashboard/rescue-ops` → `/dashboard/my-tasks` → `/dashboard/shelter-ops` → `/dashboard/authority`.

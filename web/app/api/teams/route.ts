@@ -1,7 +1,12 @@
 import { NextResponse } from "next/server";
-import { getVerifiedUserContext } from "@/lib/auth-server";
+import {
+  getVerifiedUserContext,
+  hasPermission,
+  isTalukaInCtxScope,
+} from "@/lib/auth-server";
 import { fetchTeamDirectory } from "@/lib/backend-internal";
 import { writeAuditLog } from "@/lib/audit";
+import { maskPhoneNumber } from "@/lib/permissions";
 import { createTeamSchema, TEAM_STATUSES, TeamStatus } from "@/lib/resources";
 
 export async function GET(request: Request) {
@@ -67,10 +72,12 @@ export async function GET(request: Request) {
 
   // Fetch team members and volunteer directory via FastAPI backend (after strict role check above)
   const teamIds = filteredTeams.map((t) => t.id);
+  const canAssignVolunteers =
+    hasPermission(ctx, "teams.manage") || hasPermission(ctx, "teams.assign");
   const { members, volunteers } = await fetchTeamDirectory(
     ctx.userId,
     teamIds,
-    ctx.role === "authority" || ctx.role === "admin"
+    canAssignVolunteers
   );
 
   const membersByTeam = new Map<
@@ -83,14 +90,16 @@ export async function GET(request: Request) {
     list.push({
       user_id: m.user_id,
       full_name: m.full_name,
-      phone: ctx.role === "volunteer" ? "" : m.phone,
+      phone: ctx.role === "volunteer" ? "" : maskPhoneNumber(m.phone),
       role: m.role,
     });
     membersByTeam.set(m.team_id, list);
   }
 
   const availableVolunteers =
-    ctx.role === "authority" || ctx.role === "admin" ? volunteers : [];
+    hasPermission(ctx, "teams.manage") || hasPermission(ctx, "teams.assign")
+      ? volunteers.map((v) => ({ ...v, phone: maskPhoneNumber(v.phone) }))
+      : [];
 
   const enriched = filteredTeams.map((team) => ({
     ...team,
@@ -109,9 +118,9 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
-  if (ctx.role !== "authority" && ctx.role !== "admin") {
+  if (!hasPermission(ctx, "teams.manage")) {
     return NextResponse.json(
-      { error: "Forbidden: only authority or admin can create rescue teams." },
+      { error: "Forbidden: teams.manage permission required." },
       { status: 403 }
     );
   }
@@ -134,12 +143,19 @@ export async function POST(request: Request) {
   const input = parsed.data;
   const { data: taluka } = await ctx.supabase
     .from("talukas")
-    .select("id, name, lat, lon")
+    .select("id, name, district_id, lat, lon")
     .eq("id", input.taluka_id)
     .single();
 
   if (!taluka) {
     return NextResponse.json({ error: "Selected taluka does not exist." }, { status: 400 });
+  }
+
+  if (!isTalukaInCtxScope(ctx, input.taluka_id, taluka.district_id)) {
+    return NextResponse.json(
+      { error: "Forbidden: selected taluka is outside your assigned scope." },
+      { status: 403 }
+    );
   }
 
   const { data: created, error } = await ctx.supabase

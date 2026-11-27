@@ -3,6 +3,7 @@ import { redirect } from "next/navigation";
 import { createServerSupabaseClient } from "@/lib/supabase-server";
 import { fetchTeamDirectory } from "@/lib/backend-internal";
 import { TeamsView, RescueTeamRow, VolunteerOption } from "@/components/teams-view";
+import { roleHasPermission } from "@/lib/permissions";
 import { UserRole } from "@/lib/rbac";
 
 export const metadata: Metadata = {
@@ -64,12 +65,14 @@ export default async function TeamsPage() {
       .order("name", { ascending: true }),
   ]);
 
+  const canAssignVolunteers =
+    roleHasPermission(userRole, "teams.manage") || roleHasPermission(userRole, "teams.assign");
   const teamIds = (teams || []).map((t) => t.id);
   const { members, volunteers: dirVolunteers } = user
     ? await fetchTeamDirectory(
         user.id,
         teamIds,
-        userRole === "authority" || userRole === "admin"
+        canAssignVolunteers
       )
     : { members: [], volunteers: [] };
 
@@ -89,8 +92,7 @@ export default async function TeamsPage() {
     membersMap.set(m.team_id, list);
   }
 
-  const volunteers: VolunteerOption[] =
-    userRole === "authority" || userRole === "admin" ? dirVolunteers : [];
+  const volunteers: VolunteerOption[] = canAssignVolunteers ? dirVolunteers : [];
 
   const enrichedTeams: RescueTeamRow[] = (teams || []).map((t) => ({
     ...(t as unknown as Omit<RescueTeamRow, "members">),

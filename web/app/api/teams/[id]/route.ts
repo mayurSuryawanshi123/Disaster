@@ -1,6 +1,10 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { getVerifiedUserContext } from "@/lib/auth-server";
+import {
+  getVerifiedUserContext,
+  hasPermission,
+  isTeamInCtxScope,
+} from "@/lib/auth-server";
 import { writeAuditLog } from "@/lib/audit";
 import { updateTeamSchema } from "@/lib/resources";
 
@@ -15,9 +19,9 @@ export async function PATCH(
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
-  if (ctx.role !== "authority" && ctx.role !== "admin") {
+  if (!hasPermission(ctx, "teams.manage")) {
     return NextResponse.json(
-      { error: "Forbidden: only authority or admin can update rescue teams." },
+      { error: "Forbidden: teams.manage permission required." },
       { status: 403 }
     );
   }
@@ -43,12 +47,22 @@ export async function PATCH(
 
   const { data: existing, error: fetchErr } = await ctx.supabase
     .from("rescue_teams")
-    .select("*")
+    .select("*, talukas(district_id)")
     .eq("id", params.id)
     .single();
 
   if (fetchErr || !existing) {
     return NextResponse.json({ error: "Rescue team not found." }, { status: 404 });
+  }
+
+  const teamDistrictId =
+    (existing.talukas as unknown as { district_id?: string } | null)?.district_id ??
+    null;
+  if (!isTeamInCtxScope(ctx, params.id, existing.taluka_id, teamDistrictId)) {
+    return NextResponse.json(
+      { error: "Forbidden: rescue team is outside your assigned scope." },
+      { status: 403 }
+    );
   }
 
   const updateFields: Record<string, unknown> = {};
@@ -99,9 +113,9 @@ export async function DELETE(
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
-  if (ctx.role !== "authority" && ctx.role !== "admin") {
+  if (!hasPermission(ctx, "teams.manage")) {
     return NextResponse.json(
-      { error: "Forbidden: only authority or admin can deactivate rescue teams." },
+      { error: "Forbidden: teams.manage permission required." },
       { status: 403 }
     );
   }
@@ -112,12 +126,22 @@ export async function DELETE(
 
   const { data: existing, error: fetchErr } = await ctx.supabase
     .from("rescue_teams")
-    .select("*")
+    .select("*, talukas(district_id)")
     .eq("id", params.id)
     .single();
 
   if (fetchErr || !existing) {
     return NextResponse.json({ error: "Rescue team not found." }, { status: 404 });
+  }
+
+  const teamDistrictId =
+    (existing.talukas as unknown as { district_id?: string } | null)?.district_id ??
+    null;
+  if (!isTeamInCtxScope(ctx, params.id, existing.taluka_id, teamDistrictId)) {
+    return NextResponse.json(
+      { error: "Forbidden: rescue team is outside your assigned scope." },
+      { status: 403 }
+    );
   }
 
   if (existing.status === "deployed") {

@@ -863,9 +863,10 @@ def test_10_citizen_isolation_rls_and_api_guards():
     assert '.eq("user_id", ctx.userId)' in notif_route
     assert "phone" not in notif_route
 
-    # Verify /api/alerts rejects citizens (authority/admin only)
+    # Verify /api/alerts rejects citizens (authority/admin permission guard)
     alerts_route = (ROOT / "web" / "app" / "api" / "alerts" / "route.ts").read_text(encoding="utf-8")
-    assert 'ctx.role !== "authority" && ctx.role !== "admin"' in alerts_route
+    assert 'hasPermission(ctx, "alerts.create")' in alerts_route
+    assert 'hasPermission(ctx, "alerts.send")' in alerts_route
 
     # Verify internal endpoints enforce role check for citizens
     db = InMemorySupabase()

@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { getVerifiedUserContext } from "@/lib/auth-server";
+import { getVerifiedUserContext, hasPermission } from "@/lib/auth-server";
 import { getApiBaseUrl, signInternalServiceToken } from "@/lib/api-url";
 
 export async function POST(
@@ -10,9 +10,9 @@ export async function POST(
   if (!ctx) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
-  if (ctx.role !== "authority" && ctx.role !== "admin") {
+  if (!hasPermission(ctx, "alerts.send")) {
     return NextResponse.json(
-      { error: "Forbidden: only authority or admin can cancel alerts." },
+      { error: "Forbidden: alerts.send permission required." },
       { status: 403 }
     );
   }

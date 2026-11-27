@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import Link from "next/link";
 import {
   Utensils,
   Droplets,
@@ -35,6 +36,7 @@ import {
   updateShelterSchema,
   adjustOccupancySchema,
 } from "@/lib/resources";
+import { roleHasPermission } from "@/lib/permissions";
 import { UserRole } from "@/lib/rbac";
 
 export interface DistrictOption {
@@ -88,7 +90,8 @@ export function SheltersView({
   talukas,
   userRole,
 }: SheltersViewProps) {
-  const canManage = userRole === "authority" || userRole === "admin";
+  const canManage = roleHasPermission(userRole, "shelters.manage");
+  const canCreateTask = roleHasPermission(userRole, "tasks.create");
   const [shelters, setShelters] = React.useState<ShelterRow[]>(initialShelters);
   const [districtId, setDistrictId] = React.useState("");
   const [statusFilter, setStatusFilter] = React.useState("");
@@ -562,6 +565,15 @@ export function SheltersView({
                           <Users className="h-3.5 w-3.5" strokeWidth={1.75} />
                           <span>Occupancy</span>
                         </Button>
+                        {canCreateTask && (
+                          <Link
+                            href={`/dashboard/tasks/new?shelter_id=${encodeURIComponent(s.id)}&taluka_id=${encodeURIComponent(s.taluka_id)}&type=shelter_ops`}
+                            className="inline-flex h-7 items-center rounded-[6px] border border-zinc-200 px-2 text-[11px] font-medium text-zinc-700 hover:bg-zinc-100"
+                            title="Create task for this shelter"
+                          >
+                            Task
+                          </Link>
+                        )}
                         <Button
                           variant="ghost"
                           size="icon"

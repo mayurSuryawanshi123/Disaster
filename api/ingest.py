@@ -462,12 +462,18 @@ async def get_ingestion_status(authorization: Optional[str] = Header(None)):
 
     profile_res = (
         supabase.table("profiles")
-        .select("role")
+        .select("role, is_active")
         .eq("id", user_id)
         .single()
         .execute()
     )
-    role = (profile_res.data or {}).get("role") if profile_res else None
+    prof_data = profile_res.data if profile_res else None
+    if not prof_data or prof_data.get("is_active") is False:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Account suspended or missing.",
+        )
+    role = prof_data.get("role")
     if role not in ("authority", "admin"):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,

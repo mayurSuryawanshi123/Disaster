@@ -1,6 +1,10 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { getVerifiedUserContext } from "@/lib/auth-server";
+import {
+  getVerifiedUserContext,
+  hasPermission,
+  isShelterInCtxScope,
+} from "@/lib/auth-server";
 import { writeAuditLog } from "@/lib/audit";
 import { updateShelterSchema } from "@/lib/resources";
 
@@ -15,9 +19,9 @@ export async function PATCH(
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
-  if (ctx.role !== "authority" && ctx.role !== "admin") {
+  if (!hasPermission(ctx, "shelters.manage")) {
     return NextResponse.json(
-      { error: "Forbidden: only authority or admin can update shelters." },
+      { error: "Forbidden: shelters.manage permission required." },
       { status: 403 }
     );
   }
@@ -43,12 +47,22 @@ export async function PATCH(
 
   const { data: existing, error: fetchErr } = await ctx.supabase
     .from("shelters")
-    .select("*")
+    .select("*, talukas(district_id)")
     .eq("id", params.id)
     .single();
 
   if (fetchErr || !existing) {
     return NextResponse.json({ error: "Shelter not found." }, { status: 404 });
+  }
+
+  const shDistrictId =
+    (existing.talukas as unknown as { district_id?: string } | null)?.district_id ??
+    null;
+  if (!isShelterInCtxScope(ctx, params.id, existing.taluka_id, shDistrictId)) {
+    return NextResponse.json(
+      { error: "Forbidden: shelter is outside your assigned scope." },
+      { status: 403 }
+    );
   }
 
   const input = parsed.data;
@@ -132,12 +146,22 @@ export async function DELETE(
 
   const { data: existing, error: fetchErr } = await ctx.supabase
     .from("shelters")
-    .select("*")
+    .select("*, talukas(district_id)")
     .eq("id", params.id)
     .single();
 
   if (fetchErr || !existing) {
     return NextResponse.json({ error: "Shelter not found." }, { status: 404 });
+  }
+
+  const shDistrictId =
+    (existing.talukas as unknown as { district_id?: string } | null)?.district_id ??
+    null;
+  if (!isShelterInCtxScope(ctx, params.id, existing.taluka_id, shDistrictId)) {
+    return NextResponse.json(
+      { error: "Forbidden: shelter is outside your assigned scope." },
+      { status: 403 }
+    );
   }
 
   if (!existing.is_active) {

@@ -1,13 +1,19 @@
 "use client";
 
 import * as React from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Flame, Trash2 } from "lucide-react";
+import { Flame, Trash2, UserPlus, Users } from "lucide-react";
 import { Card, CardHeader, CardTitle, CardDescription, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { PageHeader } from "@/components/shared/page-header";
 import { RiskBadge, RoleBadge, StatusBadge } from "@/components/shared/badges";
+import {
+  AddStaffModal,
+  type CreatedStaffResult,
+  type StaffScopeOptions,
+} from "@/components/add-staff-modal";
 import {
   DataTable,
   DataTableHead,
@@ -56,11 +62,13 @@ export function AdminConsoleView({
   fullName,
   ingestionRuns,
   talukas,
+  scopeOptions,
 }: {
   role: UserRole;
   fullName: string;
   ingestionRuns: IngestionRun[];
   talukas: AdminTalukaOption[];
+  scopeOptions?: StaffScopeOptions;
 }) {
   const router = useRouter();
   const [selectedTalukaId, setSelectedTalukaId] = React.useState(
@@ -71,6 +79,8 @@ export function AdminConsoleView({
   const [simError, setSimError] = React.useState<string | null>(null);
   const [simStatus, setSimStatus] = React.useState<string | null>(null);
   const [simAlert, setSimAlert] = React.useState<SimulationAlertResult | null>(null);
+  const [addStaffOpen, setAddStaffOpen] = React.useState(false);
+  const [createdStaff, setCreatedStaff] = React.useState<CreatedStaffResult | null>(null);
 
   const handleSimulate = async () => {
     if (!selectedTalukaId) {
@@ -147,11 +157,44 @@ export function AdminConsoleView({
             <p className="text-sm text-zinc-600">
               Signed in as <strong className="text-zinc-900 font-medium">{fullName}</strong>.
             </p>
+            <div className="flex flex-wrap items-center gap-2 pt-1">
+              <Button
+                type="button"
+                size="sm"
+                onClick={() => setAddStaffOpen(true)}
+              >
+                <UserPlus className="h-4 w-4" strokeWidth={1.75} />
+                Add Officer / Staff
+              </Button>
+              <Link href="/dashboard/users">
+                <Button type="button" size="sm" variant="outline">
+                  <Users className="h-4 w-4" strokeWidth={1.75} />
+                  Open Users &amp; Scopes Directory
+                </Button>
+              </Link>
+            </div>
+            {createdStaff && (
+              <div
+                role="status"
+                className="rounded-[6px] border border-green-200 bg-green-50 px-3 py-2 text-xs text-green-900 space-y-1"
+              >
+                <p className="font-semibold">
+                  Officer / Staff created: <span className="font-mono">{createdStaff.email}</span> ({createdStaff.role})
+                </p>
+                {createdStaff.temporary_password && (
+                  <p>
+                    Temp password:{" "}
+                    <code className="rounded bg-white px-1.5 py-0.5 font-mono font-semibold border border-green-300">
+                      {createdStaff.temporary_password}
+                    </code>
+                  </p>
+                )}
+              </div>
+            )}
             <div className="rounded-[8px] border border-zinc-200 bg-zinc-50 p-3.5 text-xs space-y-1">
               <span className="font-medium text-zinc-900 block">Security Note</span>
               <span className="text-zinc-600 block">
-                Roles are enforced server-side via Supabase profiles and Next.js middleware.
-                Citizen and volunteer accounts cannot access this route.
+                Officer registration is restricted exclusively to Admin and Authority roles. Citizens cannot self-register as officers.
               </span>
             </div>
           </CardContent>
@@ -294,6 +337,18 @@ export function AdminConsoleView({
           </DataTable>
         )}
       </div>
+
+      <AddStaffModal
+        open={addStaffOpen}
+        onClose={() => setAddStaffOpen(false)}
+        actorRole={role}
+        scopeOptions={scopeOptions}
+        defaultRole="officer"
+        onCreated={async (res) => {
+          setCreatedStaff(res);
+          router.refresh();
+        }}
+      />
     </div>
   );
 }

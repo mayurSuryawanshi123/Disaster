@@ -28,9 +28,14 @@ import {
   Bell,
   Megaphone,
   SlidersHorizontal,
+  CheckSquare,
+  ListTodo,
+  Building2,
+  UserCog,
+  HelpCircle,
   type LucideProps,
 } from "lucide-react";
-import { UserRole } from "@/lib/rbac";
+import { ALL_ROLES, STAFF_ROLES, UserRole } from "@/lib/rbac";
 import { cn } from "@/lib/utils";
 import { RoleBadge } from "@/components/shared/badges";
 import { NotificationsBell } from "@/components/notifications-bell";
@@ -56,8 +61,20 @@ const NAV_GROUPS: NavGroup[] = [
       {
         name: "Dashboard",
         href: "/dashboard",
-        allowedRoles: ["citizen", "volunteer", "authority", "admin"],
+        allowedRoles: [...ALL_ROLES],
         icon: LayoutDashboard,
+      },
+      {
+        name: "My Tasks",
+        href: "/dashboard/my-tasks",
+        allowedRoles: [...STAFF_ROLES],
+        icon: CheckSquare,
+      },
+      {
+        name: "Authority Command",
+        href: "/dashboard/authority",
+        allowedRoles: ["authority", "admin"],
+        icon: Shield,
       },
     ],
   },
@@ -67,31 +84,31 @@ const NAV_GROUPS: NavGroup[] = [
       {
         name: "Map",
         href: "/dashboard/map",
-        allowedRoles: ["citizen", "volunteer", "authority", "admin"],
+        allowedRoles: [...ALL_ROLES],
         icon: MapIcon,
       },
       {
         name: "Predictions",
         href: "/dashboard/predictions",
-        allowedRoles: ["citizen", "volunteer", "authority", "admin"],
+        allowedRoles: [...ALL_ROLES],
         icon: Activity,
       },
       {
         name: "Weather",
         href: "/dashboard/weather",
-        allowedRoles: ["citizen", "volunteer", "authority", "admin"],
+        allowedRoles: [...ALL_ROLES],
         icon: CloudRain,
       },
       {
         name: "History",
         href: "/dashboard/history",
-        allowedRoles: ["citizen", "volunteer", "authority", "admin"],
+        allowedRoles: [...ALL_ROLES],
         icon: History,
       },
       {
         name: "Notifications",
         href: "/dashboard/notifications",
-        allowedRoles: ["citizen", "volunteer", "authority", "admin"],
+        allowedRoles: [...ALL_ROLES],
         icon: Bell,
       },
     ],
@@ -102,43 +119,75 @@ const NAV_GROUPS: NavGroup[] = [
       {
         name: "Incidents",
         href: "/dashboard/incidents",
-        allowedRoles: ["citizen", "volunteer", "authority", "admin"],
+        allowedRoles: [...ALL_ROLES],
         icon: AlertTriangle,
+      },
+      {
+        name: "Tasks Board",
+        href: "/dashboard/tasks",
+        allowedRoles: ["officer", "authority", "admin"],
+        icon: ListTodo,
+      },
+      {
+        name: "Shelter Ops",
+        href: "/dashboard/shelter-ops",
+        allowedRoles: ["shelter_manager", "authority", "admin"],
+        icon: Building2,
+      },
+      {
+        name: "Rescue Ops",
+        href: "/dashboard/rescue-ops",
+        allowedRoles: ["rescue_manager", "authority", "admin"],
+        icon: LifeBuoy,
       },
       {
         name: "Shelters",
         href: "/dashboard/shelters",
-        allowedRoles: ["citizen", "volunteer", "authority", "admin"],
+        allowedRoles: [...ALL_ROLES],
         icon: Home,
       },
       {
         name: "Resources",
         href: "/dashboard/resources",
-        allowedRoles: ["volunteer", "authority", "admin"],
+        allowedRoles: [
+          "volunteer",
+          "shelter_manager",
+          "rescue_manager",
+          "officer",
+          "authority",
+          "admin",
+        ],
         icon: Package,
       },
       {
         name: "Teams",
         href: "/dashboard/teams",
-        allowedRoles: ["volunteer", "authority", "admin"],
+        allowedRoles: ["volunteer", "rescue_manager", "officer", "authority", "admin"],
         icon: Users,
       },
       {
         name: "Allocations",
         href: "/dashboard/allocations",
-        allowedRoles: ["volunteer", "authority", "admin"],
+        allowedRoles: [
+          "volunteer",
+          "shelter_manager",
+          "rescue_manager",
+          "officer",
+          "authority",
+          "admin",
+        ],
         icon: ClipboardList,
       },
       {
-        name: "Rescue Operations",
+        name: "Rescue Queue",
         href: "/dashboard/rescue",
-        allowedRoles: ["volunteer", "authority", "admin"],
+        allowedRoles: ["volunteer", "rescue_manager", "officer", "authority", "admin"],
         icon: LifeBuoy,
       },
     ],
   },
   {
-    heading: "Admin",
+    heading: "Manage",
     items: [
       {
         name: "Alerts",
@@ -147,10 +196,10 @@ const NAV_GROUPS: NavGroup[] = [
         icon: Megaphone,
       },
       {
-        name: "Authority Command",
-        href: "/dashboard/authority",
-        allowedRoles: ["authority", "admin"],
-        icon: Shield,
+        name: "Users & Roles",
+        href: "/dashboard/users",
+        allowedRoles: ["admin", "authority", "officer"],
+        icon: UserCog,
       },
       {
         name: "Admin Control",
@@ -159,9 +208,15 @@ const NAV_GROUPS: NavGroup[] = [
         icon: Settings,
       },
       {
+        name: "Roles & Permissions",
+        href: "/dashboard/help/roles",
+        allowedRoles: [...STAFF_ROLES],
+        icon: HelpCircle,
+      },
+      {
         name: "Settings",
         href: "/dashboard/settings",
-        allowedRoles: ["citizen", "volunteer", "authority", "admin"],
+        allowedRoles: [...ALL_ROLES],
         icon: SlidersHorizontal,
       },
     ],
@@ -170,6 +225,15 @@ const NAV_GROUPS: NavGroup[] = [
 
 function getPageBreadcrumb(pathname: string): string {
   if (pathname === "/dashboard") return "Overview";
+  if (pathname === "/dashboard/my-tasks") return "My Tasks";
+  if (pathname === "/dashboard/tasks") return "Tasks Board";
+  if (pathname === "/dashboard/tasks/new") return "New Task";
+  if (pathname.startsWith("/dashboard/tasks/")) return "Task Detail";
+  if (pathname === "/dashboard/shelter-ops") return "Shelter Ops";
+  if (pathname === "/dashboard/rescue-ops") return "Rescue Ops";
+  if (pathname === "/dashboard/users") return "Users & Roles";
+  if (pathname.startsWith("/dashboard/users/")) return "User Profile";
+  if (pathname === "/dashboard/help/roles") return "Roles & Permissions";
   if (pathname === "/dashboard/map") return "Risk Map";
   if (pathname === "/dashboard/predictions") return "Predictions";
   if (pathname === "/dashboard/history") return "History";

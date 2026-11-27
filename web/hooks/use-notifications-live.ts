@@ -22,7 +22,11 @@ export interface NotificationAlertSummary {
 
 export interface InAppNotification {
   id: string;
-  alert_id: string;
+  alert_id: string | null;
+  kind?: "alert" | "role_change" | "task";
+  title?: string | null;
+  body?: string | null;
+  link_href?: string | null;
   channel: "in_app" | "sms";
   language?: AlertLang;
   status: "sent" | "skipped" | "failed" | "read";

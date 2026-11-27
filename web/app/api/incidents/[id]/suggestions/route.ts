@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { getVerifiedUserContext } from "@/lib/auth-server";
+import { getVerifiedUserContext, hasPermission } from "@/lib/auth-server";
 import { ADJACENT_DISTRICTS, haversineKm } from "@/lib/resources";
 
 const uuidSchema = z.string().uuid();
@@ -14,9 +14,13 @@ export async function GET(
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
-  if (ctx.role !== "authority" && ctx.role !== "admin") {
+  if (
+    !hasPermission(ctx, "tasks.create") &&
+    !hasPermission(ctx, "incidents.verify") &&
+    !hasPermission(ctx, "resources.approve")
+  ) {
     return NextResponse.json(
-      { error: "Forbidden: only authority or admin can view response suggestions." },
+      { error: "Forbidden: insufficient permissions for incident response suggestions." },
       { status: 403 }
     );
   }

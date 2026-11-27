@@ -23,6 +23,10 @@ export async function GET() {
           `
         id,
         alert_id,
+        kind,
+        title,
+        body,
+        link_href,
         channel,
         language,
         status,

@@ -33,17 +33,29 @@ export default async function AdminPage() {
     }
   }
 
-  const [{ data: runs }, { data: talukaRows }] = await Promise.all([
-    supabase
-      .from("ingestion_runs")
-      .select("*")
-      .order("started_at", { ascending: false })
-      .limit(10),
-    supabase
-      .from("talukas")
-      .select("id, name, districts(name)")
-      .order("name", { ascending: true }),
-  ]);
+  const [{ data: runs }, { data: talukaRows }, { data: districts }, { data: shelters }, { data: teams }] =
+    await Promise.all([
+      supabase
+        .from("ingestion_runs")
+        .select("*")
+        .order("started_at", { ascending: false })
+        .limit(10),
+      supabase
+        .from("talukas")
+        .select("id, name, district_id, districts(name)")
+        .order("name", { ascending: true }),
+      supabase.from("districts").select("id, name").order("name", { ascending: true }),
+      supabase
+        .from("shelters")
+        .select("id, name, taluka_id")
+        .eq("is_active", true)
+        .order("name", { ascending: true }),
+      supabase
+        .from("rescue_teams")
+        .select("id, name, taluka_id")
+        .eq("is_active", true)
+        .order("name", { ascending: true }),
+    ]);
 
   const ingestionRuns: IngestionRun[] = (runs as IngestionRun[]) || [];
   const talukas: AdminTalukaOption[] = (talukaRows || []).map((row) => {
@@ -55,12 +67,24 @@ export default async function AdminPage() {
     };
   });
 
+  const scopeOptions = {
+    districts: districts || [],
+    talukas: (talukaRows || []).map((row) => ({
+      id: row.id,
+      name: row.name,
+      district_id: row.district_id,
+    })),
+    shelters: shelters || [],
+    teams: teams || [],
+  };
+
   return (
     <AdminConsoleView
       role={role}
       fullName={fullName}
       ingestionRuns={ingestionRuns}
       talukas={talukas}
+      scopeOptions={scopeOptions}
     />
   );
 }

@@ -1,5 +1,9 @@
 import { NextResponse } from "next/server";
-import { getVerifiedUserContext } from "@/lib/auth-server";
+import {
+  getVerifiedUserContext,
+  hasPermission,
+  isTalukaInCtxScope,
+} from "@/lib/auth-server";
 import { writeAuditLog } from "@/lib/audit";
 import {
   adjustStockSchema,
@@ -102,9 +106,9 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
-  if (ctx.role !== "authority" && ctx.role !== "admin") {
+  if (!hasPermission(ctx, "resources.manage")) {
     return NextResponse.json(
-      { error: "Forbidden: only authority or admin can adjust resource stock." },
+      { error: "Forbidden: resources.manage permission required." },
       { status: 403 }
     );
   }
@@ -128,13 +132,20 @@ export async function POST(request: Request) {
 
   const [{ data: resourceType }, { data: taluka }] = await Promise.all([
     ctx.supabase.from("resource_types").select("id, name, unit").eq("id", resource_type_id).single(),
-    ctx.supabase.from("talukas").select("id, name").eq("id", taluka_id).single(),
+    ctx.supabase.from("talukas").select("id, name, district_id").eq("id", taluka_id).single(),
   ]);
 
   if (!resourceType || !taluka) {
     return NextResponse.json(
       { error: "Invalid resource type or taluka." },
       { status: 400 }
+    );
+  }
+
+  if (!isTalukaInCtxScope(ctx, taluka_id, taluka.district_id)) {
+    return NextResponse.json(
+      { error: "Forbidden: taluka is outside your assigned scope." },
+      { status: 403 }
     );
   }
 
