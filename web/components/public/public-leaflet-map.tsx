@@ -128,12 +128,12 @@ export default function PublicLeafletMap({
     const url =
       basemap === "satellite"
         ? "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}"
-        : "https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png";
+        : "https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png";
 
     const attribution =
       basemap === "satellite"
         ? "Tiles &copy; Esri"
-        : "&copy; OpenStreetMap &copy; CARTO";
+        : '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors';
 
     tileRef.current = L.tileLayer(url, { attribution, maxZoom: 18 }).addTo(map);
   }, [mapReady, basemap]);
