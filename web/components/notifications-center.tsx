@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import Link from "next/link";
 import { CheckCheck } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -104,7 +105,9 @@ export function NotificationsCenter({ userId }: { userId: string }) {
         <div className="space-y-3">
           {filtered.map((item) => {
             const isUnread = item.status === "sent" && !item.read_at;
-            const alert = item.alerts;
+            const alert = Array.isArray(item.alerts)
+              ? item.alerts[0] ?? null
+              : item.alerts ?? null;
             const rendered = alert
               ? renderLocalizedAlert(alert, preferredLanguage, talukaLookup)
               : null;
@@ -147,6 +150,16 @@ export function NotificationsCenter({ userId }: { userId: string }) {
                     {rendered?.note && (
                       <p className="text-xs text-zinc-600 leading-relaxed">
                         <strong>{t.noteLabel}:</strong> {rendered.note}
+                      </p>
+                    )}
+                    {item.link_href && (
+                      <p className="text-xs">
+                        <Link
+                          href={item.link_href}
+                          className="font-medium text-zinc-900 underline underline-offset-4 hover:text-zinc-700"
+                        >
+                          Open details
+                        </Link>
                       </p>
                     )}
                     {alert?.valid_until && (

@@ -22,6 +22,7 @@ export default async function NewTaskPage({
     team_id?: string;
     taluka_id?: string;
     type?: string;
+    priority?: string;
     title?: string;
   };
 }) {
@@ -34,29 +35,49 @@ export default async function NewTaskPage({
     redirect("/dashboard/my-tasks");
   }
 
-  const [{ data: talukas }, { data: shelters }, { data: teams }, { data: profiles }] =
-    await Promise.all([
-      ctx.supabase
-        .from("talukas")
-        .select("id, name, district_id")
-        .order("name", { ascending: true }),
-      ctx.supabase
-        .from("shelters")
-        .select("id, name, taluka_id, talukas(district_id)")
-        .eq("is_active", true)
-        .order("name", { ascending: true }),
-      ctx.supabase
-        .from("rescue_teams")
-        .select("id, name, taluka_id, talukas(district_id)")
-        .eq("is_active", true)
-        .order("name", { ascending: true }),
-      ctx.supabase
-        .from("profiles")
-        .select("id, full_name, role, taluka_id, talukas(district_id)")
-        .in("role", ["volunteer", "shelter_manager", "rescue_manager", "officer", "authority"])
-        .eq("is_active", true)
-        .order("full_name", { ascending: true }),
-    ]);
+  const isIncidentUuid =
+    typeof searchParams.incident_id === "string" &&
+    /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
+      searchParams.incident_id
+    );
+
+  const [
+    { data: talukas },
+    { data: shelters },
+    { data: teams },
+    { data: profiles },
+    { data: linkedIncidentRaw },
+  ] = await Promise.all([
+    ctx.supabase
+      .from("talukas")
+      .select("id, name, district_id")
+      .order("name", { ascending: true }),
+    ctx.supabase
+      .from("shelters")
+      .select("id, name, taluka_id, talukas(district_id)")
+      .eq("is_active", true)
+      .order("name", { ascending: true }),
+    ctx.supabase
+      .from("rescue_teams")
+      .select("id, name, taluka_id, talukas(district_id)")
+      .eq("is_active", true)
+      .order("name", { ascending: true }),
+    ctx.supabase
+      .from("profiles")
+      .select("id, full_name, role, taluka_id, talukas(district_id)")
+      .in("role", ["volunteer", "shelter_manager", "rescue_manager", "officer", "authority"])
+      .eq("is_active", true)
+      .order("full_name", { ascending: true }),
+    isIncidentUuid
+      ? ctx.supabase
+          .from("incidents")
+          .select(
+            "id, title, description, type, severity, lat, lon, taluka_id, talukas(name, lat, lon, districts(name))"
+          )
+          .eq("id", searchParams.incident_id!)
+          .maybeSingle()
+      : Promise.resolve({ data: null }),
+  ]);
 
   const scopedTalukas = (talukas || []).filter((t) =>
     isTalukaInCtxScope(ctx, t.id, t.district_id)
@@ -83,6 +104,29 @@ export default async function NewTaskPage({
       (p.talukas as unknown as { district_id?: string } | null)?.district_id ?? null,
   }));
 
+  const linkedTaluka = (linkedIncidentRaw?.talukas as unknown as {
+    name?: string;
+    lat?: number | null;
+    lon?: number | null;
+    districts?: { name?: string } | null;
+  } | null) ?? null;
+
+  const linkedIncident = linkedIncidentRaw
+    ? {
+        id: linkedIncidentRaw.id,
+        title: linkedIncidentRaw.title,
+        description: linkedIncidentRaw.description || "",
+        type: linkedIncidentRaw.type,
+        severity: linkedIncidentRaw.severity,
+        lat: linkedIncidentRaw.lat ?? null,
+        lon: linkedIncidentRaw.lon ?? null,
+        talukaName: linkedTaluka?.name ?? null,
+        districtName: linkedTaluka?.districts?.name ?? null,
+        fallbackLat: linkedTaluka?.lat ?? null,
+        fallbackLon: linkedTaluka?.lon ?? null,
+      }
+    : null;
+
   return (
     <TaskCreateForm
       actorRole={ctx.role}
@@ -91,6 +135,7 @@ export default async function NewTaskPage({
       teams={scopedTeams}
       candidates={candidates}
       prefill={searchParams}
+      linkedIncident={linkedIncident}
     />
   );
 }

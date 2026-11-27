@@ -614,3 +614,71 @@ def test_14_create_officer_audit_logs_and_rescue_manager_volunteers():
     teams_api = (ROOT / "web" / "app" / "api" / "teams" / "route.ts").read_text(encoding="utf-8")
     assert 'hasPermission(ctx, "teams.manage")' in teams_api
 
+
+def test_15_admin_and_authority_password_change_and_notifications_safety():
+    db = StaffRbacMemorySupabase()
+    ids = _seed_division(db)
+    updated_pwds: list[tuple[str, str]] = []
+    db.auth.admin.update_user_by_id = (
+        lambda uid, payload: updated_pwds.append((uid, payload.get("password", "")))
+    )
+    client = TestClient(main_mod.app)
+
+    with patch.object(main_mod, "supabase", db), patch.object(users_mod, "_supabase", db):
+        admin_tok = _sign_internal(ids["u_admin"])
+        auth_tok = _sign_internal(ids["u_auth_pune"])
+        shelter_tok = _sign_internal(ids["u_shelter_mgr"])
+
+        # Shelter manager cannot change passwords -> 403
+        r_unpriv = client.post(
+            f"/internal/users/{ids['u_volunteer_pune']}/password",
+            headers={"X-Internal-Token": shelter_tok},
+            json={"new_password": "NewStrongPassword!9", "reason": "Unauthorized attempt"},
+        )
+        assert r_unpriv.status_code == 403
+
+        # Authority cannot change Admin password -> 403
+        r_adm = client.post(
+            f"/internal/users/{ids['u_admin']}/password",
+            headers={"X-Internal-Token": auth_tok},
+            json={"new_password": "NewStrongPassword!9", "reason": "Escalation test"},
+        )
+        assert r_adm.status_code == 403
+
+        # Pune authority cannot change Satara citizen password -> 403 (cross-district)
+        r_cross = client.post(
+            f"/internal/users/{ids['u_citizen_satara']}/password",
+            headers={"X-Internal-Token": auth_tok},
+            json={"new_password": "NewStrongPassword!9", "reason": "Cross district attempt"},
+        )
+        assert r_cross.status_code == 403
+
+        # Pune authority CAN change Pune volunteer password -> 200 and audited without logging raw password
+        secret_pwd = "MonsoonSafe#2026"
+        r_ok_auth = client.post(
+            f"/internal/users/{ids['u_volunteer_pune']}/password",
+            headers={"X-Internal-Token": auth_tok},
+            json={"new_password": secret_pwd, "reason": "Responder locked out"},
+        )
+        assert r_ok_auth.status_code == 200
+        assert (ids["u_volunteer_pune"], secret_pwd) in updated_pwds
+        last_log = db.tables["audit_logs"][-1]
+        assert last_log["action"] == "user.password_changed"
+        assert secret_pwd not in str(last_log)
+
+        # Admin CAN change any account password including Authority -> 200
+        r_ok_adm = client.post(
+            f"/internal/users/{ids['u_auth_pune']}/password",
+            headers={"X-Internal-Token": admin_tok},
+            json={"new_password": "AdminReset#2026", "reason": "Authority key rotation"},
+        )
+        assert r_ok_adm.status_code == 200
+
+    # Verify unique per-hook Realtime channel ID fix + sendable location helper exist
+    notif_hook = (ROOT / "web" / "hooks" / "use-notifications-live.ts").read_text(encoding="utf-8")
+    assert "hookInstanceId" in notif_hook
+    loc_util = (ROOT / "web" / "lib" / "location.ts").read_text(encoding="utf-8")
+    assert "buildSendableLocation" in loc_util
+    assert "parseCoordsFromInput" in loc_util
+
+

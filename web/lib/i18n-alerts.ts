@@ -221,14 +221,19 @@ export function renderLocalizedAlert(
   lang: AlertLang,
   talukaLookup?: Record<string, LocalizedTalukaInfo>
 ): { title: string; message: string; note: string | null } {
+  const safeDict = UI_PHRASES_I18N[lang] || UI_PHRASES_I18N.mr;
+  const safeLevels = LEVEL_LABELS_I18N[lang] || LEVEL_LABELS_I18N.mr;
   const orderedHazards = cleanHazards(
-    alert.hazards && alert.hazards.length > 0 ? alert.hazards : [alert.disaster_type]
+    Array.isArray(alert?.hazards) && alert.hazards.length > 0
+      ? alert.hazards
+      : [alert?.disaster_type || "other"]
   );
-  const lvlKey = (alert.level || "high").toLowerCase();
-  const levelLabel = LEVEL_LABELS_I18N[lang][lvlKey] || alert.level;
+  const lvlKey = String(alert?.level || "high").toLowerCase();
+  const levelLabel = safeLevels[lvlKey] || String(alert?.level || "High");
   const hazardLabel = formatHazardPhrase(orderedHazards, lang);
 
-  const areaNames = (alert.taluka_ids || [])
+  const talukaIds = Array.isArray(alert?.taluka_ids) ? alert.taluka_ids : [];
+  const areaNames = talukaIds
     .map((tid) => {
       const info = talukaLookup?.[tid];
       if (!info) return null;
@@ -251,20 +256,23 @@ export function renderLocalizedAlert(
 
   const title =
     lang === "mr"
-      ? `${levelLabel} ${hazardLabel} ${UI_PHRASES_I18N.mr.alertSuffix} — ${areaLabel}`
-      : `${levelLabel.toUpperCase()} ${hazardLabel} ${UI_PHRASES_I18N.en.alertSuffix} — ${areaLabel}`;
+      ? `${levelLabel} ${hazardLabel} ${safeDict.alertSuffix} — ${areaLabel}`
+      : `${levelLabel.toUpperCase()} ${hazardLabel} ${safeDict.alertSuffix} — ${areaLabel}`;
 
   const advice =
     lvlKey === "critical" || lvlKey === "high"
-      ? UI_PHRASES_I18N[lang].safetyAdvice
-      : UI_PHRASES_I18N[lang].moderateAdvice;
+      ? safeDict.safetyAdvice
+      : safeDict.moderateAdvice;
 
   const message =
     lang === "mr"
       ? `${areaLabel} मध्ये ${levelLabel} ${hazardLabel} धोका. ${advice}`
       : `${levelLabel} ${hazardLabel} risk in ${areaLabel}. ${advice}`;
 
-  const note = alert.custom_note?.trim() ? alert.custom_note.trim() : null;
+  const note =
+    typeof alert?.custom_note === "string" && alert.custom_note.trim()
+      ? alert.custom_note.trim()
+      : null;
   return { title, message, note };
 }
 

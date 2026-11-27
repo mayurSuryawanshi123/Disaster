@@ -4,8 +4,13 @@ import * as React from "react";
 import Link from "next/link";
 import {
   ArrowLeft,
+  Check,
+  Copy,
   Eye,
+  EyeOff,
+  KeyRound,
   Plus,
+  RefreshCw,
   ShieldAlert,
   ShieldCheck,
   Trash2,
@@ -73,6 +78,7 @@ interface UserDetailPayload {
   permissions: {
     can_manage_roles: boolean;
     can_suspend: boolean;
+    can_change_password?: boolean;
     can_reveal_phone: boolean;
     actor_role: UserRole;
   };
@@ -98,6 +104,14 @@ export function UserDetailView({ userId }: { userId: string }) {
   // Status form
   const [statusReason, setStatusReason] = React.useState("");
   const [statusSaving, setStatusSaving] = React.useState(false);
+
+  // Password reset form (Admin & Authority)
+  const [newPassword, setNewPassword] = React.useState("");
+  const [confirmPassword, setConfirmPassword] = React.useState("");
+  const [showPassword, setShowPassword] = React.useState(false);
+  const [passwordReason, setPasswordReason] = React.useState("");
+  const [passwordSaving, setPasswordSaving] = React.useState(false);
+  const [copiedPassword, setCopiedPassword] = React.useState(false);
 
   const [actionMessage, setActionMessage] = React.useState<string | null>(null);
   const [actionError, setActionError] = React.useState<string | null>(null);
@@ -237,6 +251,79 @@ export function UserDetailView({ userId }: { userId: string }) {
       await loadDetail();
     } finally {
       setStatusSaving(false);
+    }
+  }
+
+  function generateStrongPassword() {
+    const upper = "ABCDEFGHJKLMNPQRSTUVWXYZ";
+    const lower = "abcdefghijkmnopqrstuvwxyz";
+    const digits = "23456789";
+    const symbols = "@#$%&*!";
+    const all = upper + lower + digits + symbols;
+    const arr = new Uint32Array(12);
+    crypto.getRandomValues(arr);
+    const chars = [
+      upper[arr[0] % upper.length],
+      lower[arr[1] % lower.length],
+      digits[arr[2] % digits.length],
+      symbols[arr[3] % symbols.length],
+    ];
+    for (let i = 4; i < 12; i++) {
+      chars.push(all[arr[i] % all.length]);
+    }
+    const pwd = chars.join("");
+    setNewPassword(pwd);
+    setConfirmPassword(pwd);
+    setShowPassword(true);
+  }
+
+  async function handleCopyPassword() {
+    if (!newPassword) return;
+    try {
+      await navigator.clipboard.writeText(newPassword);
+      setCopiedPassword(true);
+      window.setTimeout(() => setCopiedPassword(false), 2000);
+    } catch {
+      // Ignore clipboard failures on non-HTTPS origins
+    }
+  }
+
+  async function handlePasswordSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    setActionMessage(null);
+    setActionError(null);
+    const trimmed = newPassword.trim();
+    if (trimmed.length < 8) {
+      setActionError("New password must be at least 8 characters.");
+      return;
+    }
+    if (trimmed !== confirmPassword.trim()) {
+      setActionError("New password and confirmation do not match.");
+      return;
+    }
+    setPasswordSaving(true);
+    try {
+      const res = await fetch(`/api/users/${encodeURIComponent(userId)}/password`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          new_password: trimmed,
+          reason: passwordReason.trim(),
+        }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setActionError(json.error || "Password update failed.");
+        return;
+      }
+      setNewPassword("");
+      setConfirmPassword("");
+      setPasswordReason("");
+      setShowPassword(false);
+      setActionMessage("Password updated in Supabase Auth. Share the new password securely with the user.");
+      await loadDetail();
+    } finally {
+      setPasswordSaving(false);
     }
   }
 
@@ -463,6 +550,116 @@ export function UserDetailView({ userId }: { userId: string }) {
           </Card>
         )}
       </div>
+
+      {/* Change / Reset Password (Admin & Authority) */}
+      {(permissions.can_change_password ??
+        (permissions.actor_role === "admin" ||
+          (permissions.actor_role === "authority" && permissions.can_manage_roles))) && (
+        <Card>
+          <CardHeader>
+            <CardTitle className="flex items-center gap-2">
+              <KeyRound className="h-4 w-4 text-zinc-700" aria-hidden="true" />
+              Change / Reset Password
+            </CardTitle>
+            <CardDescription>
+              Set a new login password for this account. All changes are recorded in audit_logs (password is never logged).
+            </CardDescription>
+          </CardHeader>
+          <CardContent>
+            <form onSubmit={handlePasswordSubmit} className="space-y-3 max-w-xl">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div>
+                  <div className="flex items-center justify-between gap-2">
+                    <Label htmlFor="new-user-password">New password *</Label>
+                    <button
+                      type="button"
+                      onClick={generateStrongPassword}
+                      className="inline-flex items-center gap-1 text-[11px] font-medium text-zinc-700 hover:text-zinc-900 underline underline-offset-2"
+                    >
+                      <RefreshCw className="h-3 w-3" aria-hidden="true" />
+                      Generate
+                    </button>
+                  </div>
+                  <div className="relative mt-1 flex items-center gap-1">
+                    <Input
+                      id="new-user-password"
+                      type={showPassword ? "text" : "password"}
+                      value={newPassword}
+                      onChange={(e) => setNewPassword(e.target.value)}
+                      placeholder="Minimum 8 characters"
+                      minLength={8}
+                      maxLength={128}
+                      required
+                      className="pr-9"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowPassword((v) => !v)}
+                      aria-label={showPassword ? "Hide password" : "Show password"}
+                      className="absolute right-2 text-zinc-500 hover:text-zinc-900"
+                    >
+                      {showPassword ? (
+                        <EyeOff className="h-4 w-4" aria-hidden="true" />
+                      ) : (
+                        <Eye className="h-4 w-4" aria-hidden="true" />
+                      )}
+                    </button>
+                  </div>
+                </div>
+
+                <div>
+                  <Label htmlFor="confirm-user-password">Confirm password *</Label>
+                  <div className="mt-1 flex items-center gap-1.5">
+                    <Input
+                      id="confirm-user-password"
+                      type={showPassword ? "text" : "password"}
+                      value={confirmPassword}
+                      onChange={(e) => setConfirmPassword(e.target.value)}
+                      placeholder="Re-enter password"
+                      minLength={8}
+                      maxLength={128}
+                      required
+                    />
+                    {newPassword && (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="icon"
+                        onClick={() => void handleCopyPassword()}
+                        title="Copy password"
+                        aria-label="Copy password"
+                      >
+                        {copiedPassword ? (
+                          <Check className="h-3.5 w-3.5 text-green-600" aria-hidden="true" />
+                        ) : (
+                          <Copy className="h-3.5 w-3.5" aria-hidden="true" />
+                        )}
+                      </Button>
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              <div>
+                <Label htmlFor="password-reason">Audit reason *</Label>
+                <Input
+                  id="password-reason"
+                  value={passwordReason}
+                  onChange={(e) => setPasswordReason(e.target.value)}
+                  placeholder="e.g. Officer requested password reset before monsoon shift"
+                  required
+                  minLength={3}
+                  maxLength={300}
+                />
+              </div>
+
+              <Button type="submit" disabled={passwordSaving}>
+                {passwordSaving ? "Updating password..." : "Update password"}
+              </Button>
+            </form>
+          </CardContent>
+        </Card>
+      )}
 
       {/* Scope assignments */}
       {permissions.can_manage_roles && (

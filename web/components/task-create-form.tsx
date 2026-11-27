@@ -9,6 +9,8 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { PageHeader } from "@/components/shared/page-header";
+import { SendableLocation } from "@/components/shared/sendable-location";
+import { buildSendableLocation } from "@/lib/location";
 import {
   TASK_PRIORITIES,
   TASK_PRIORITY_LABELS,
@@ -36,6 +38,20 @@ interface SuggestionBundle {
   }>;
 }
 
+export interface LinkedIncidentPreview {
+  id: string;
+  title: string;
+  description: string;
+  type: string;
+  severity: string;
+  lat: number | null;
+  lon: number | null;
+  talukaName: string | null;
+  districtName: string | null;
+  fallbackLat: number | null;
+  fallbackLon: number | null;
+}
+
 export function TaskCreateForm({
   actorRole,
   talukas,
@@ -43,6 +59,7 @@ export function TaskCreateForm({
   teams,
   candidates,
   prefill,
+  linkedIncident,
 }: {
   actorRole: UserRole;
   talukas: Array<{ id: string; name: string; district_id: string }>;
@@ -60,8 +77,10 @@ export function TaskCreateForm({
     team_id?: string;
     taluka_id?: string;
     type?: string;
+    priority?: string;
     title?: string;
   };
+  linkedIncident?: LinkedIncidentPreview | null;
 }) {
   const router = useRouter();
 
@@ -75,10 +94,37 @@ export function TaskCreateForm({
     ? (prefill.type as TaskType)
     : allowedTypes[0];
 
+  const initialPriority: TaskPriority = TASK_PRIORITIES.includes(
+    prefill.priority as TaskPriority
+  )
+    ? (prefill.priority as TaskPriority)
+    : "normal";
+
+  const initialDescription = React.useMemo(() => {
+    if (!linkedIncident) return "";
+    const loc = buildSendableLocation({
+      title: linkedIncident.title,
+      type: linkedIncident.type,
+      severity: linkedIncident.severity,
+      talukaName: linkedIncident.talukaName,
+      districtName: linkedIncident.districtName,
+      lat: linkedIncident.lat,
+      lon: linkedIncident.lon,
+      fallbackLat: linkedIncident.fallbackLat,
+      fallbackLon: linkedIncident.fallbackLon,
+      incidentId: linkedIncident.id,
+    });
+    const summarySnippet = (linkedIncident.description || "").trim().slice(0, 450);
+    return `${loc.shareText}${summarySnippet ? `\n\nDetails: ${summarySnippet}` : ""}`.slice(
+      0,
+      1000
+    );
+  }, [linkedIncident]);
+
   const [title, setTitle] = React.useState(prefill.title || "");
-  const [description, setDescription] = React.useState("");
+  const [description, setDescription] = React.useState(initialDescription);
   const [type, setType] = React.useState<TaskType>(initialType);
-  const [priority, setPriority] = React.useState<TaskPriority>("normal");
+  const [priority, setPriority] = React.useState<TaskPriority>(initialPriority);
   const [talukaId, setTalukaId] = React.useState(
     prefill.taluka_id || talukas[0]?.id || ""
   );
@@ -165,6 +211,24 @@ export function TaskCreateForm({
           description="Create and assign a scoped field task to a responder or rescue team."
         />
       </div>
+
+      {linkedIncident && (
+        <SendableLocation
+          variant="card"
+          location={{
+            title: linkedIncident.title,
+            type: linkedIncident.type,
+            severity: linkedIncident.severity,
+            talukaName: linkedIncident.talukaName,
+            districtName: linkedIncident.districtName,
+            lat: linkedIncident.lat,
+            lon: linkedIncident.lon,
+            fallbackLat: linkedIncident.fallbackLat,
+            fallbackLon: linkedIncident.fallbackLon,
+            incidentId: linkedIncident.id,
+          }}
+        />
+      )}
 
       {incidentId && suggestions && (
         <Card className="border-blue-200 bg-blue-50/40">

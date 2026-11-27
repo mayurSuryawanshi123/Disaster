@@ -75,6 +75,8 @@ export async function GET(request: Request) {
       talukas (
         id,
         name,
+        lat,
+        lon,
         district_id,
         districts (
           id,

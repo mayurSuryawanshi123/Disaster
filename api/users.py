@@ -284,6 +284,11 @@ class StatusUpdateRequest(BaseModel):
     reason: str = Field(..., min_length=3, max_length=300)
 
 
+class PasswordChangeRequest(BaseModel):
+    new_password: str = Field(..., min_length=8, max_length=128)
+    reason: str = Field(..., min_length=3, max_length=300)
+
+
 class StaffCreateRequest(BaseModel):
     email: str = Field(..., min_length=5, max_length=160)
     full_name: str = Field(..., min_length=2, max_length=120)
@@ -755,6 +760,13 @@ async def internal_get_user_detail(
             "can_suspend": role_has_permission(actor["role"], "users.suspend")
             and target_id != actor_id
             and (actor["role"] == "admin" or ROLE_RANK.get(target_role, 0) < ROLE_RANK.get(actor["role"], 0)),
+            "can_change_password": (actor["role"] == "admin")
+            or (
+                actor["role"] == "authority"
+                and role_has_permission(actor["role"], "users.manage_roles")
+                and target_id != actor_id
+                and ROLE_RANK.get(target_role, 0) < ROLE_RANK.get(actor["role"], 0)
+            ),
             "can_reveal_phone": actor["role"] == "admin",
             "actor_role": actor["role"],
         },
@@ -1083,6 +1095,109 @@ async def internal_update_user_status(
     ).execute()
 
     return {"ok": True, "user_id": target_id, "is_active": payload.is_active}
+
+
+@router.post("/{target_id}/password")
+async def internal_change_user_password(
+    target_id: str,
+    payload: PasswordChangeRequest,
+    x_internal_token: Optional[str] = Header(None, alias="X-Internal-Token"),
+):
+    sb = _require_sb()
+    actor_id = _verify_internal_actor(x_internal_token)
+    _enforce_rate_limit(actor_id)
+    actor = _load_actor_context(sb, actor_id)
+
+    if actor["role"] not in ("admin", "authority") or not role_has_permission(
+        actor["role"], "users.manage_roles"
+    ):
+        raise HTTPException(
+            status_code=403,
+            detail="Forbidden: only admin or authority can change user passwords.",
+        )
+
+    new_password = (payload.new_password or "").strip()
+    if len(new_password) < 8:
+        raise HTTPException(
+            status_code=400,
+            detail="New password must be at least 8 characters.",
+        )
+
+    prof_res = (
+        sb.table("profiles")
+        .select("id, full_name, role, taluka_id, preferred_language")
+        .eq("id", target_id)
+        .maybe_single()
+        .execute()
+    )
+    target = prof_res.data if prof_res else None
+    if not target:
+        raise HTTPException(status_code=404, detail="Target user not found.")
+
+    target_role = str(target.get("role") or "citizen")
+    if actor["role"] != "admin":
+        if target_id == actor_id:
+            raise HTTPException(
+                status_code=403,
+                detail="Forbidden: authority cannot reset own password from directory.",
+            )
+        if ROLE_RANK.get(target_role, 0) >= ROLE_RANK.get(actor["role"], 0):
+            raise HTTPException(
+                status_code=403,
+                detail="Forbidden: cannot change password for equal or higher roles.",
+            )
+        all_scopes = _safe_select_all(
+            sb, "staff_scopes", "id, user_id, district_id, taluka_id, shelter_id, team_id"
+        )
+        target_scopes = [s for s in all_scopes if s.get("user_id") == target_id]
+        if not _user_in_actor_scope(actor, target, target_scopes):
+            raise HTTPException(
+                status_code=403,
+                detail="Forbidden: user is outside your assigned district scope.",
+            )
+
+    try:
+        sb.auth.admin.update_user_by_id(target_id, {"password": new_password})
+    except Exception as exc:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Failed to update password in Supabase Auth: {exc}",
+        )
+
+    reason = payload.reason.strip()
+    sb.table("audit_logs").insert(
+        {
+            "user_id": actor_id,
+            "action": "user.password_changed",
+            "entity": "profile",
+            "entity_id": target_id,
+            "details": {
+                "target_role": target_role,
+                "reason": reason,
+                "actor_role": actor["role"],
+                "self_reset": target_id == actor_id,
+            },
+        }
+    ).execute()
+
+    try:
+        sb.table("notifications").insert(
+            {
+                "alert_id": None,
+                "user_id": target_id,
+                "channel": "in_app",
+                "language": target.get("preferred_language") or "mr",
+                "status": "sent",
+                "kind": "role_change",
+                "title": "Password updated",
+                "body": "Your DisasterOps account password was updated by an administrator.",
+                "link_href": "/dashboard",
+            }
+        ).execute()
+    except Exception:
+        pass
+
+    return {"ok": True, "user_id": target_id}
 
 
 @router.post("/{target_id}/reveal-phone")

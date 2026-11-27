@@ -49,6 +49,7 @@ export interface ActiveCriticalAlert {
 }
 
 export function useNotificationsLive(userId: string) {
+  const hookInstanceId = React.useId().replace(/[^a-zA-Z0-9_-]/g, "");
   const [preferredLanguage, setPreferredLanguage] = React.useState<AlertLang>("mr");
   const [talukaLookup, setTalukaLookup] = React.useState<
     Record<string, LocalizedTalukaInfo>
@@ -90,32 +91,54 @@ export function useNotificationsLive(userId: string) {
       void refresh();
     }, 60_000);
 
+    const onSyncEvent = () => {
+      void refresh();
+    };
+    window.addEventListener("disasterops:notifications-sync", onSyncEvent);
+
     if (!userId) {
-      return () => clearInterval(pollTimer);
+      return () => {
+        clearInterval(pollTimer);
+        window.removeEventListener("disasterops:notifications-sync", onSyncEvent);
+      };
     }
 
     const supabase = createClient();
-    const channel = supabase
-      .channel(`notifications:${userId}`)
-      .on(
-        "postgres_changes",
-        {
-          event: "*",
-          schema: "public",
-          table: "notifications",
-          filter: `user_id=eq.${userId}`,
-        },
-        () => {
-          void refresh();
-        }
-      )
-      .subscribe();
+    // Unique channel name per hook mount prevents duplicate .on() calls on a shared browser client
+    let channel: ReturnType<typeof supabase.channel> | null = null;
+    try {
+      channel = supabase
+        .channel(`notifications:${userId}:${hookInstanceId}`)
+        .on(
+          "postgres_changes",
+          {
+            event: "*",
+            schema: "public",
+            table: "notifications",
+            filter: `user_id=eq.${userId}`,
+          },
+          () => {
+            void refresh();
+          }
+        )
+        .subscribe();
+    } catch {
+      // Polling fallback remains active even if Realtime fails to attach
+      channel = null;
+    }
 
     return () => {
       clearInterval(pollTimer);
-      void supabase.removeChannel(channel);
+      window.removeEventListener("disasterops:notifications-sync", onSyncEvent);
+      if (channel) {
+        try {
+          void supabase.removeChannel(channel);
+        } catch {
+          // Ignore teardown errors
+        }
+      }
     };
-  }, [userId, refresh]);
+  }, [userId, hookInstanceId, refresh]);
 
   const markAsRead = React.useCallback(
     async (notificationId: string) => {
@@ -132,6 +155,7 @@ export function useNotificationsLive(userId: string) {
           method: "POST",
         });
       } finally {
+        window.dispatchEvent(new Event("disasterops:notifications-sync"));
         void refresh();
       }
     },
@@ -149,6 +173,7 @@ export function useNotificationsLive(userId: string) {
     try {
       await fetch("/api/notifications/read-all", { method: "POST" });
     } finally {
+      window.dispatchEvent(new Event("disasterops:notifications-sync"));
       void refresh();
     }
   }, [refresh]);

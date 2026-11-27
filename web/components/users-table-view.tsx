@@ -327,6 +327,7 @@ export function UsersTableView({
               <DataTableHeaderCell>Status</DataTableHeaderCell>
               <DataTableHeaderCell>Last login</DataTableHeaderCell>
               <DataTableHeaderCell>Created</DataTableHeaderCell>
+              <DataTableHeaderCell>Actions</DataTableHeaderCell>
             </tr>
           </DataTableHead>
           <tbody>
@@ -388,6 +389,16 @@ export function UsersTableView({
                   </DataTableCell>
                   <DataTableCell className="text-xs text-zinc-500 tabular-nums">
                     {u.created_at ? formatDateTimeIST(u.created_at) : "—"}
+                  </DataTableCell>
+                  <DataTableCell>
+                    <Link
+                      href={`/dashboard/users/${u.id}`}
+                      className="inline-flex items-center rounded border border-zinc-200 bg-white px-2 py-1 text-[11px] font-medium text-zinc-800 hover:bg-zinc-50 whitespace-nowrap"
+                    >
+                      {actorRole === "admin" || actorRole === "authority"
+                        ? "Manage / Password"
+                        : "View"}
+                    </Link>
                   </DataTableCell>
                 </DataTableRow>
               );

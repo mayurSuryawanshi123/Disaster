@@ -33,10 +33,10 @@ export async function GET(
     .select(
       `
       *,
-      talukas (id, name, district_id, districts (id, name)),
+      talukas (id, name, lat, lon, district_id, districts (id, name)),
       shelters (id, name, address, status, capacity, current_occupancy),
       rescue_teams (id, name, status, speciality),
-      incidents (id, title, type, severity, status),
+      incidents (id, title, type, severity, status, lat, lon, talukas (id, name, lat, lon, districts (id, name))),
       allocations (id, kind, status, quantity)
     `
     )

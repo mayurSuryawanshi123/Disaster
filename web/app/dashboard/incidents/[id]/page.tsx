@@ -8,6 +8,7 @@ import { IncidentStatusForm } from "@/components/incident-status-form";
 import { IncidentResponseCard } from "@/components/incident-response-card";
 import type { AllocationRow } from "@/components/allocations-view";
 import { RoleBadge, SeverityBadge, StatusBadge } from "@/components/shared/badges";
+import { SendableLocation } from "@/components/shared/sendable-location";
 import { roleHasPermission } from "@/lib/permissions";
 import { PageHeader } from "@/components/shared/page-header";
 import { formatDateTimeIST } from "@/lib/format";
@@ -54,6 +55,8 @@ export default async function IncidentDetailPage({
       talukas (
         id,
         name,
+        lat,
+        lon,
         is_ghat,
         river_basin,
         seismic_zone,
@@ -144,12 +147,32 @@ export default async function IncidentDetailPage({
   ]);
   const taluka = incident.talukas as {
     name: string;
+    lat?: number | null;
+    lon?: number | null;
     is_ghat: boolean;
     river_basin: string;
     seismic_zone: string;
     elevation_m: number;
     districts: { name: string } | null;
   } | null;
+
+  const taskPriority =
+    incident.severity === "critical"
+      ? "urgent"
+      : incident.severity === "high"
+        ? "high"
+        : incident.severity === "moderate"
+          ? "normal"
+          : "low";
+  const taskType =
+    incident.status === "reported"
+      ? "verification"
+      : incident.type === "flood" ||
+          incident.type === "landslide" ||
+          incident.type === "fire" ||
+          incident.type === "earthquake"
+        ? "rescue"
+        : "other";
 
   return (
     <div className="space-y-6">
@@ -173,7 +196,7 @@ export default async function IncidentDetailPage({
             <div className="flex flex-wrap items-center gap-2">
               {canCreateTask && (
                 <Link
-                  href={`/dashboard/tasks/new?incident_id=${encodeURIComponent(incident.id)}&taluka_id=${encodeURIComponent(incident.taluka_id)}&title=${encodeURIComponent(`Respond: ${incident.title}`)}`}
+                  href={`/dashboard/tasks/new?incident_id=${encodeURIComponent(incident.id)}&taluka_id=${encodeURIComponent(incident.taluka_id)}&type=${encodeURIComponent(taskType)}&priority=${encodeURIComponent(taskPriority)}&title=${encodeURIComponent(`Respond: ${incident.title}`)}`}
                   className="inline-flex h-8 items-center rounded-[6px] bg-zinc-900 px-3 text-xs font-medium text-white hover:bg-zinc-800"
                 >
                   Create task
@@ -339,6 +362,23 @@ export default async function IncidentDetailPage({
                   </span>
                 </div>
               )}
+              <div className="pt-2 border-t border-zinc-200">
+                <SendableLocation
+                  variant="card"
+                  location={{
+                    title: incident.title,
+                    type: incident.type,
+                    severity: incident.severity,
+                    talukaName: taluka?.name,
+                    districtName: taluka?.districts?.name,
+                    lat: incident.lat,
+                    lon: incident.lon,
+                    fallbackLat: taluka?.lat,
+                    fallbackLon: taluka?.lon,
+                    incidentId: incident.id,
+                  }}
+                />
+              </div>
             </CardContent>
           </Card>
 

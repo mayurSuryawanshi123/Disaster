@@ -2,7 +2,8 @@
 
 import * as React from "react";
 import { useRouter } from "next/navigation";
-import { Upload, X, MapPin } from "lucide-react";
+import { Upload, X, MapPin, ExternalLink } from "lucide-react";
+import { parseCoordsFromInput, buildSendableLocation } from "@/lib/location";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -46,6 +47,7 @@ export function IncidentReportForm({ districts, talukas }: IncidentReportFormPro
   const [description, setDescription] = React.useState("");
   const [lat, setLat] = React.useState("");
   const [lon, setLon] = React.useState("");
+  const [locationPaste, setLocationPaste] = React.useState("");
   const [photoFile, setPhotoFile] = React.useState<File | null>(null);
   const [previewUrl, setPreviewUrl] = React.useState<string | null>(null);
   const [dragOver, setDragOver] = React.useState(false);
@@ -339,6 +341,26 @@ export function IncidentReportForm({ districts, talukas }: IncidentReportFormPro
                   <span>{locating ? "Locating..." : "Use my location"}</span>
                 </Button>
               </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="location-paste">Paste Google Maps Link or Lat, Lon (Optional)</Label>
+                <Input
+                  id="location-paste"
+                  type="text"
+                  placeholder="e.g. https://maps.google.com/?q=18.5204,73.8567 or 18.5204, 73.8567"
+                  value={locationPaste}
+                  onChange={(e) => {
+                    const raw = e.target.value;
+                    setLocationPaste(raw);
+                    const parsed = parseCoordsFromInput(raw);
+                    if (parsed) {
+                      setLat(String(parsed.lat));
+                      setLon(String(parsed.lon));
+                    }
+                  }}
+                  disabled={submitting}
+                />
+              </div>
+
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div className="space-y-1.5">
                   <Label htmlFor="lat">Latitude</Label>
@@ -367,6 +389,23 @@ export function IncidentReportForm({ districts, talukas }: IncidentReportFormPro
                   />
                 </div>
               </div>
+
+              {lat.trim() && lon.trim() && !Number.isNaN(Number(lat)) && !Number.isNaN(Number(lon)) && (
+                <a
+                  href={
+                    buildSendableLocation({
+                      lat: Number(lat),
+                      lon: Number(lon),
+                    }).mapsUrl
+                  }
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1.5 text-xs font-medium text-blue-700 hover:underline"
+                >
+                  <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+                  Verify sendable Google Maps pin ({Number(lat).toFixed(5)}, {Number(lon).toFixed(5)})
+                </a>
+              )}
             </div>
 
             <div className="pt-3 border-t border-zinc-200 space-y-2">

@@ -8,6 +8,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { PageHeader } from "@/components/shared/page-header";
+import { SendableLocation } from "@/components/shared/sendable-location";
 import { PriorityBadge, StatusBadge, TaskStatusBadge } from "@/components/shared/badges";
 import { EmptyState, ErrorState } from "@/components/shared/state-views";
 import { formatDateTimeIST } from "@/lib/format";
@@ -38,10 +39,32 @@ interface TaskDetailPayload {
     created_at: string;
     completed_at: string | null;
     blocked_reason: string | null;
-    talukas: { id: string; name: string; district_id: string; districts: { id: string; name: string } | null } | null;
+    talukas: {
+      id: string;
+      name: string;
+      lat?: number | null;
+      lon?: number | null;
+      district_id: string;
+      districts: { id: string; name: string } | null;
+    } | null;
     shelters: { id: string; name: string; address: string; status: string; capacity: number; current_occupancy: number } | null;
     rescue_teams: { id: string; name: string; status: string; speciality: string } | null;
-    incidents: { id: string; title: string; type: string; severity: string; status: string } | null;
+    incidents: {
+      id: string;
+      title: string;
+      type: string;
+      severity: string;
+      status: string;
+      lat?: number | null;
+      lon?: number | null;
+      talukas?: {
+        id: string;
+        name: string;
+        lat?: number | null;
+        lon?: number | null;
+        districts?: { id: string; name: string } | null;
+      } | null;
+    } | null;
     allocations: { id: string; kind: string; status: string; quantity: number | null } | null;
   };
   events: Array<{
@@ -250,6 +273,26 @@ export function TaskDetailView({
               <p className="text-zinc-800 whitespace-pre-wrap leading-relaxed">
                 {task.description || "No detailed instructions provided."}
               </p>
+
+              <SendableLocation
+                variant="card"
+                location={{
+                  title: task.incidents?.title || task.title,
+                  type: task.incidents?.type || task.type,
+                  severity: task.incidents?.severity || task.priority,
+                  talukaName: task.incidents?.talukas?.name || task.talukas?.name,
+                  districtName:
+                    task.incidents?.talukas?.districts?.name ||
+                    task.talukas?.districts?.name,
+                  lat: task.incidents?.lat ?? null,
+                  lon: task.incidents?.lon ?? null,
+                  fallbackLat:
+                    task.incidents?.talukas?.lat ?? task.talukas?.lat ?? null,
+                  fallbackLon:
+                    task.incidents?.talukas?.lon ?? task.talukas?.lon ?? null,
+                  incidentId: task.incidents?.id ?? task.incident_id,
+                }}
+              />
 
               {task.status === "blocked" && task.blocked_reason && (
                 <div className="rounded-[6px] border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-900">

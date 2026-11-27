@@ -16,6 +16,7 @@ import {
 } from "@/lib/incidents";
 import { formatDateTimeIST } from "@/lib/format";
 import { SeverityBadge, StatusBadge } from "@/components/shared/badges";
+import { SendableLocation } from "@/components/shared/sendable-location";
 import { FilterBar, FILTER_SELECT_CLASS } from "@/components/shared/filter-bar";
 import {
   DataTable,
@@ -39,12 +40,16 @@ interface IncidentRow {
   type: DisasterType;
   severity: SeverityLevel;
   status: IncidentStatus;
+  lat?: number | null;
+  lon?: number | null;
   is_guest?: boolean;
   guest_category?: string | null;
   created_at: string;
   talukas: {
     id: string;
     name: string;
+    lat?: number | null;
+    lon?: number | null;
     districts: {
       id: string;
       name: string;
@@ -254,10 +259,27 @@ export function IncidentsTable({
                   )}
                 </DataTableCell>
                 <DataTableCell className="text-zinc-600">
-                  {incident.talukas?.name || "—"}
-                  {incident.talukas?.districts?.name
-                    ? `, ${incident.talukas.districts.name}`
-                    : ""}
+                  <div>
+                    {incident.talukas?.name || "—"}
+                    {incident.talukas?.districts?.name
+                      ? `, ${incident.talukas.districts.name}`
+                      : ""}
+                  </div>
+                  <SendableLocation
+                    variant="compact"
+                    location={{
+                      title: incident.title,
+                      type: incident.type,
+                      severity: incident.severity,
+                      talukaName: incident.talukas?.name,
+                      districtName: incident.talukas?.districts?.name,
+                      lat: incident.lat,
+                      lon: incident.lon,
+                      fallbackLat: incident.talukas?.lat,
+                      fallbackLon: incident.talukas?.lon,
+                      incidentId: incident.id,
+                    }}
+                  />
                 </DataTableCell>
                 <DataTableCell>{DISASTER_TYPE_LABELS[incident.type]}</DataTableCell>
                 <DataTableCell>
