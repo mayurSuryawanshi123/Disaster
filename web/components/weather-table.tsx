@@ -2,6 +2,8 @@
 
 import * as React from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { RefreshCw } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { formatDateTimeIST, formatDecimal, formatPercent } from "@/lib/format";
@@ -50,6 +52,7 @@ interface WeatherTableProps {
   districts: DistrictOption[];
   lastUpdatedAt: string | null;
   latestRunStatus: string | null;
+  canSyncWeather?: boolean;
 }
 
 type SortKey =
@@ -68,11 +71,38 @@ export function WeatherTable({
   districts,
   lastUpdatedAt,
   latestRunStatus,
+  canSyncWeather = false,
 }: WeatherTableProps) {
+  const router = useRouter();
   const [districtFilter, setDistrictFilter] = React.useState("");
   const [search, setSearch] = React.useState("");
   const [sortKey, setSortKey] = React.useState<SortKey>("forecast_rain_24h_mm");
   const [sortDir, setSortDir] = React.useState<"asc" | "desc">("desc");
+  const [syncing, setSyncing] = React.useState(false);
+  const [syncMessage, setSyncMessage] = React.useState<string | null>(null);
+  const [syncError, setSyncError] = React.useState<string | null>(null);
+
+  async function handleSyncWeather() {
+    setSyncing(true);
+    setSyncMessage(null);
+    setSyncError(null);
+    try {
+      const res = await fetch("/api/weather/ingest", { method: "POST" });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setSyncError(data.error || "Failed to sync live weather.");
+        return;
+      }
+      setSyncMessage(
+        `Synced live weather for ${data.talukas_ok ?? 58} talukas (${data.rows_upserted ?? 0} snapshots) and updated predictions.`
+      );
+      router.refresh();
+    } catch {
+      setSyncError("Network error while syncing live weather.");
+    } finally {
+      setSyncing(false);
+    }
+  }
 
   const handleSort = (key: SortKey) => {
     if (sortKey === key) {
@@ -136,7 +166,41 @@ export function WeatherTable({
             )}
           </div>
         }
+        actions={
+          canSyncWeather ? (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => void handleSyncWeather()}
+              disabled={syncing}
+            >
+              <RefreshCw
+                className={`h-3.5 w-3.5 ${syncing ? "animate-spin" : ""}`}
+                strokeWidth={1.75}
+              />
+              <span>{syncing ? "Syncing Open-Meteo..." : "Sync Live Weather"}</span>
+            </Button>
+          ) : undefined
+        }
       />
+
+      {syncMessage && (
+        <div
+          role="status"
+          className="rounded-[6px] border border-green-200 bg-green-50 px-3.5 py-2.5 text-xs font-medium text-green-800"
+        >
+          {syncMessage}
+        </div>
+      )}
+      {syncError && (
+        <div
+          role="alert"
+          className="rounded-[6px] border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs font-medium text-red-800"
+        >
+          {syncError}
+        </div>
+      )}
 
       <FilterBar
         activeCount={activeCount}

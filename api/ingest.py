@@ -430,13 +430,8 @@ async def run_ingestion(x_ingest_secret: Optional[str] = Header(None, alias="X-I
     return await execute_ingestion_run(supabase)
 
 
-@router.get("/status")
-async def get_ingestion_status(authorization: Optional[str] = Header(None)):
-    """
-    Return last 10 ingestion runs. Authority & Admin only.
-    Verifies Supabase access token and checks role from profiles table server-side.
-    """
-    supabase = _get_supabase()
+def _verify_admin_or_authority_bearer(supabase, authorization: Optional[str]) -> str:
+    """Verify Supabase Bearer token and require active admin or authority role."""
     if not authorization or not authorization.startswith("Bearer "):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
@@ -479,6 +474,27 @@ async def get_ingestion_status(authorization: Optional[str] = Header(None)):
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Forbidden: authority or admin role required.",
         )
+    return user_id
+
+
+@router.post("/run-admin")
+async def run_ingestion_admin(authorization: Optional[str] = Header(None)):
+    """
+    Trigger live Open-Meteo weather ingestion + chained predictions from the Admin/Authority UI.
+    """
+    supabase = _get_supabase()
+    _verify_admin_or_authority_bearer(supabase, authorization)
+    return await execute_ingestion_run(supabase, chain_predictions=True)
+
+
+@router.get("/status")
+async def get_ingestion_status(authorization: Optional[str] = Header(None)):
+    """
+    Return last 10 ingestion runs. Authority & Admin only.
+    Verifies Supabase access token and checks role from profiles table server-side.
+    """
+    supabase = _get_supabase()
+    _verify_admin_or_authority_bearer(supabase, authorization)
 
     runs_res = (
         supabase.table("ingestion_runs")

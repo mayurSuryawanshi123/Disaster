@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { getVerifiedUserContext } from "@/lib/auth-server";
 import { createServerSupabaseClient } from "@/lib/supabase-server";
 import { WeatherTable, TalukaWeatherRow } from "@/components/weather-table";
 
@@ -7,7 +8,9 @@ export const metadata: Metadata = {
 };
 
 export default async function WeatherPage() {
-  const supabase = createServerSupabaseClient();
+  const ctx = await getVerifiedUserContext();
+  const supabase = ctx?.supabase || createServerSupabaseClient();
+  const canSyncWeather = ctx?.role === "admin" || ctx?.role === "authority";
 
   const [{ data: weatherRows }, { data: districts }, { data: latestRun }] =
     await Promise.all([
@@ -33,6 +36,7 @@ export default async function WeatherPage() {
       districts={districts || []}
       lastUpdatedAt={lastUpdatedAt}
       latestRunStatus={latestRun?.status || null}
+      canSyncWeather={canSyncWeather}
     />
   );
 }

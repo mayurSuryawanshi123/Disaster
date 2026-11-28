@@ -40,6 +40,8 @@ const STAT_CARDS: { level: RiskLevel; label: string; href: string }[] = [
 export function OverviewDashboard({ initialData, userRole }: OverviewDashboardProps) {
   const [data, setData] = React.useState<OverviewData>(initialData);
   const [refreshing, setRefreshing] = React.useState(false);
+  const [syncingWeather, setSyncingWeather] = React.useState(false);
+  const [syncNotice, setSyncNotice] = React.useState<string | null>(null);
 
   const refreshOverview = React.useCallback(async () => {
     setRefreshing(true);
@@ -54,6 +56,24 @@ export function OverviewDashboard({ initialData, userRole }: OverviewDashboardPr
       setRefreshing(false);
     }
   }, []);
+
+  const syncLiveWeather = React.useCallback(async () => {
+    setSyncingWeather(true);
+    setSyncNotice(null);
+    try {
+      const res = await fetch("/api/weather/ingest", { method: "POST" });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setSyncNotice(json.error || "Weather sync failed.");
+        return;
+      }
+      await refreshOverview();
+    } catch {
+      setSyncNotice("Unable to reach weather ingestion backend.");
+    } finally {
+      setSyncingWeather(false);
+    }
+  }, [refreshOverview]);
 
   // Poll every 60s while tab is visible (Page Visibility API)
   React.useEffect(() => {
@@ -107,17 +127,42 @@ export function OverviewDashboard({ initialData, userRole }: OverviewDashboardPr
           </div>
         }
         actions={
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={refreshOverview}
-            disabled={refreshing}
-          >
-            <RefreshCw className="h-3.5 w-3.5 text-zinc-600" strokeWidth={1.75} />
-            <span>{refreshing ? "Refreshing..." : "Refresh"}</span>
-          </Button>
+          <div className="flex flex-wrap items-center gap-2">
+            {(userRole === "admin" || userRole === "authority") && (
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => void syncLiveWeather()}
+                disabled={syncingWeather || refreshing}
+              >
+                <RefreshCw
+                  className={`h-3.5 w-3.5 text-zinc-600 ${syncingWeather ? "animate-spin" : ""}`}
+                  strokeWidth={1.75}
+                />
+                <span>{syncingWeather ? "Syncing Weather..." : "Sync Live Weather"}</span>
+              </Button>
+            )}
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={refreshOverview}
+              disabled={refreshing || syncingWeather}
+            >
+              <RefreshCw className="h-3.5 w-3.5 text-zinc-600" strokeWidth={1.75} />
+              <span>{refreshing ? "Refreshing..." : "Refresh"}</span>
+            </Button>
+          </div>
         }
       />
+
+      {syncNotice && (
+        <div
+          role="alert"
+          className="rounded-[6px] border border-red-200 bg-red-50 px-3.5 py-2 text-xs font-medium text-red-800"
+        >
+          {syncNotice}
+        </div>
+      )}
 
       {!data.hasPredictions ? (
         <EmptyState
