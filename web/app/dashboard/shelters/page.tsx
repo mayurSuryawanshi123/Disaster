@@ -1,4 +1,9 @@
 import type { Metadata } from "next";
+import {
+  getVerifiedUserContext,
+  isGlobalScopeActor,
+  isShelterInCtxScope,
+} from "@/lib/auth-server";
 import { createServerSupabaseClient } from "@/lib/supabase-server";
 import { SheltersView, ShelterRow } from "@/components/shelters-view";
 import { UserRole } from "@/lib/rbac";
@@ -8,20 +13,23 @@ export const metadata: Metadata = {
 };
 
 export default async function SheltersPage() {
-  const supabase = createServerSupabaseClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
+  const ctx = await getVerifiedUserContext();
+  const supabase = ctx?.supabase || createServerSupabaseClient();
+  let userRole: UserRole = ctx?.role || "citizen";
 
-  let userRole: UserRole = "citizen";
-  if (user) {
-    const { data: profile } = await supabase
-      .from("profiles")
-      .select("role")
-      .eq("id", user.id)
-      .single();
-    if (profile?.role) {
-      userRole = profile.role as UserRole;
+  if (!ctx) {
+    const {
+      data: { user },
+    } = await supabase.auth.getUser();
+    if (user) {
+      const { data: profile } = await supabase
+        .from("profiles")
+        .select("role")
+        .eq("id", user.id)
+        .single();
+      if (profile?.role) {
+        userRole = profile.role as UserRole;
+      }
     }
   }
 
@@ -64,12 +72,23 @@ export default async function SheltersPage() {
         .order("name", { ascending: true }),
     ]);
 
+  const rows = (shelters as unknown as ShelterRow[]) || [];
+  const scopedShelterIds =
+    ctx && !isGlobalScopeActor(ctx) && userRole === "shelter_manager"
+      ? rows
+          .filter((s) =>
+            isShelterInCtxScope(ctx, s.id, s.taluka_id, s.talukas?.district_id)
+          )
+          .map((s) => s.id)
+      : null;
+
   return (
     <SheltersView
-      initialShelters={(shelters as unknown as ShelterRow[]) || []}
+      initialShelters={rows}
       districts={districts || []}
       talukas={talukas || []}
       userRole={userRole}
+      scopedShelterIds={scopedShelterIds}
     />
   );
 }

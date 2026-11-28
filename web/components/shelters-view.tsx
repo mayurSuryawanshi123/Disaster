@@ -82,6 +82,7 @@ interface SheltersViewProps {
   districts: DistrictOption[];
   talukas: TalukaOption[];
   userRole: UserRole;
+  scopedShelterIds?: string[] | null;
 }
 
 export function SheltersView({
@@ -89,9 +90,14 @@ export function SheltersView({
   districts,
   talukas,
   userRole,
+  scopedShelterIds = null,
 }: SheltersViewProps) {
   const canManage = roleHasPermission(userRole, "shelters.manage");
   const canCreateTask = roleHasPermission(userRole, "tasks.create");
+  const scopedSet = React.useMemo(
+    () => (scopedShelterIds ? new Set(scopedShelterIds) : null),
+    [scopedShelterIds]
+  );
   const [shelters, setShelters] = React.useState<ShelterRow[]>(initialShelters);
   const [districtId, setDistrictId] = React.useState("");
   const [statusFilter, setStatusFilter] = React.useState("");
@@ -551,46 +557,50 @@ export function SheltersView({
                   </DataTableCell>
                   {canManage && (
                     <DataTableCell>
-                      <div className="flex items-center gap-1.5">
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          onClick={() => {
-                            setOccShelter(s);
-                            setOccDelta("10");
-                            setOccNote("");
-                            setOccError(null);
-                          }}
-                        >
-                          <Users className="h-3.5 w-3.5" strokeWidth={1.75} />
-                          <span>Occupancy</span>
-                        </Button>
-                        {canCreateTask && (
-                          <Link
-                            href={`/dashboard/tasks/new?shelter_id=${encodeURIComponent(s.id)}&taluka_id=${encodeURIComponent(s.taluka_id)}&type=shelter_ops`}
-                            className="inline-flex h-7 items-center rounded-[6px] border border-zinc-200 px-2 text-[11px] font-medium text-zinc-700 hover:bg-zinc-100"
-                            title="Create task for this shelter"
+                      {!scopedSet || scopedSet.has(s.id) ? (
+                        <div className="flex items-center gap-1.5">
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            onClick={() => {
+                              setOccShelter(s);
+                              setOccDelta("10");
+                              setOccNote("");
+                              setOccError(null);
+                            }}
                           >
-                            Task
-                          </Link>
-                        )}
-                        <Button
-                          variant="ghost"
-                          size="icon"
-                          aria-label={`Edit ${s.name}`}
-                          onClick={() => openEditDialog(s)}
-                        >
-                          <Pencil className="h-3.5 w-3.5" strokeWidth={1.75} />
-                        </Button>
-                        <Button
-                          variant="ghost"
-                          size="icon"
-                          aria-label={`Deactivate ${s.name}`}
-                          onClick={() => handleDeactivate(s)}
-                        >
-                          <Trash2 className="h-3.5 w-3.5 text-red-600" strokeWidth={1.75} />
-                        </Button>
-                      </div>
+                            <Users className="h-3.5 w-3.5" strokeWidth={1.75} />
+                            <span>Occupancy</span>
+                          </Button>
+                          {canCreateTask && (
+                            <Link
+                              href={`/dashboard/tasks/new?shelter_id=${encodeURIComponent(s.id)}&taluka_id=${encodeURIComponent(s.taluka_id)}&type=shelter_ops`}
+                              className="inline-flex h-7 items-center rounded-[6px] border border-zinc-200 px-2 text-[11px] font-medium text-zinc-700 hover:bg-zinc-100"
+                              title="Create task for this shelter"
+                            >
+                              Task
+                            </Link>
+                          )}
+                          <Button
+                            variant="ghost"
+                            size="icon"
+                            aria-label={`Edit ${s.name}`}
+                            onClick={() => openEditDialog(s)}
+                          >
+                            <Pencil className="h-3.5 w-3.5" strokeWidth={1.75} />
+                          </Button>
+                          <Button
+                            variant="ghost"
+                            size="icon"
+                            aria-label={`Deactivate ${s.name}`}
+                            onClick={() => handleDeactivate(s)}
+                          >
+                            <Trash2 className="h-3.5 w-3.5 text-red-600" strokeWidth={1.75} />
+                          </Button>
+                        </div>
+                      ) : (
+                        <span className="text-[11px] text-zinc-400">Outside scope</span>
+                      )}
                     </DataTableCell>
                   )}
                 </DataTableRow>

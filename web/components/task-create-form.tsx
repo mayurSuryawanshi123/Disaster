@@ -121,16 +121,39 @@ export function TaskCreateForm({
     );
   }, [linkedIncident]);
 
+  const validShelterId = shelters.some((s) => s.id === prefill.shelter_id)
+    ? prefill.shelter_id!
+    : actorRole === "shelter_manager" && shelters.length === 1
+      ? shelters[0].id
+      : "";
+  const validTeamId = teams.some((t) => t.id === prefill.team_id)
+    ? prefill.team_id!
+    : actorRole === "rescue_manager" && teams.length === 1
+      ? teams[0].id
+      : "";
+  const shelterDefaultTaluka = shelters.find((s) => s.id === validShelterId)?.taluka_id;
+  const teamDefaultTaluka = teams.find((t) => t.id === validTeamId)?.taluka_id;
+  const validTalukaId = talukas.some((t) => t.id === prefill.taluka_id)
+    ? prefill.taluka_id!
+    : talukas.some((t) => t.id === shelterDefaultTaluka)
+      ? shelterDefaultTaluka!
+      : talukas.some((t) => t.id === teamDefaultTaluka)
+        ? teamDefaultTaluka!
+        : talukas[0]?.id || "";
+
   const [title, setTitle] = React.useState(prefill.title || "");
   const [description, setDescription] = React.useState(initialDescription);
   const [type, setType] = React.useState<TaskType>(initialType);
   const [priority, setPriority] = React.useState<TaskPriority>(initialPriority);
-  const [talukaId, setTalukaId] = React.useState(
-    prefill.taluka_id || talukas[0]?.id || ""
-  );
+  const [talukaId, setTalukaId] = React.useState(validTalukaId);
   const [incidentId] = React.useState(prefill.incident_id || "");
-  const [shelterId, setShelterId] = React.useState(prefill.shelter_id || "");
-  const [teamId, setTeamId] = React.useState(prefill.team_id || "");
+  const [shelterId, setShelterId] = React.useState(validShelterId);
+  const [teamId, setTeamId] = React.useState(validTeamId);
+
+  const missingRequiredScope =
+    talukas.length === 0 ||
+    (actorRole === "shelter_manager" && shelters.length === 0) ||
+    (actorRole === "rescue_manager" && teams.length === 0);
   const [assignedTo, setAssignedTo] = React.useState("");
   const [dueAt, setDueAt] = React.useState("");
   const [suggestions, setSuggestions] = React.useState<SuggestionBundle | null>(null);
@@ -300,7 +323,25 @@ export function TaskCreateForm({
       )}
 
       <Card>
-        <CardContent className="pt-6">
+        <CardContent className="pt-6 space-y-4">
+          {missingRequiredScope && (
+            <div
+              role="alert"
+              className="rounded-[6px] border border-amber-300 bg-amber-50 px-3.5 py-3 text-xs text-amber-950 space-y-1"
+            >
+              <p className="font-semibold">
+                No operational scope assigned to your account yet
+              </p>
+              <p>
+                {actorRole === "shelter_manager"
+                  ? "As a Shelter Manager, an Admin or Authority must assign at least one relief shelter under Users & Roles → Your Profile → Assigned Operational Scopes before you can create shelter tasks."
+                  : actorRole === "rescue_manager"
+                    ? "As a Rescue Manager, an Admin or Authority must assign at least one rescue team under Users & Roles → Your Profile → Assigned Operational Scopes before you can create rescue tasks."
+                    : "Ask an Admin or Authority to assign a district or taluka scope under Users & Roles → Your Profile → Assigned Operational Scopes."}
+              </p>
+            </div>
+          )}
+
           <form onSubmit={handleSubmit} className="space-y-4">
             <div>
               <Label htmlFor="task-title">Title *</Label>
@@ -368,8 +409,12 @@ export function TaskCreateForm({
                   required
                   value={talukaId}
                   onChange={(e) => setTalukaId(e.target.value)}
-                  className="mt-1 h-9 w-full rounded-[6px] border border-zinc-200 bg-white px-2.5 text-sm"
+                  disabled={talukas.length === 0}
+                  className="mt-1 h-9 w-full rounded-[6px] border border-zinc-200 bg-white px-2.5 text-sm disabled:bg-zinc-50"
                 >
+                  {talukas.length === 0 && (
+                    <option value="">No talukas in your assigned scope</option>
+                  )}
                   {talukas.map((t) => (
                     <option key={t.id} value={t.id}>
                       {t.name}
@@ -381,14 +426,19 @@ export function TaskCreateForm({
 
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
               <div>
-                <Label htmlFor="task-shelter">Linked Shelter (optional)</Label>
+                <Label htmlFor="task-shelter">
+                  Linked Shelter {actorRole === "shelter_manager" ? "*" : "(optional)"}
+                </Label>
                 <select
                   id="task-shelter"
+                  required={actorRole === "shelter_manager"}
                   value={shelterId}
                   onChange={(e) => setShelterId(e.target.value)}
                   className="mt-1 h-9 w-full rounded-[6px] border border-zinc-200 bg-white px-2.5 text-sm"
                 >
-                  <option value="">None</option>
+                  <option value="">
+                    {shelters.length === 0 ? "No shelters in your assigned scope" : "None"}
+                  </option>
                   {shelters.map((s) => (
                     <option key={s.id} value={s.id}>
                       {s.name}
@@ -398,14 +448,19 @@ export function TaskCreateForm({
               </div>
 
               <div>
-                <Label htmlFor="task-team">Assign Rescue Team (optional)</Label>
+                <Label htmlFor="task-team">
+                  Assign Rescue Team {actorRole === "rescue_manager" ? "*" : "(optional)"}
+                </Label>
                 <select
                   id="task-team"
+                  required={actorRole === "rescue_manager"}
                   value={teamId}
                   onChange={(e) => setTeamId(e.target.value)}
                   className="mt-1 h-9 w-full rounded-[6px] border border-zinc-200 bg-white px-2.5 text-sm"
                 >
-                  <option value="">None</option>
+                  <option value="">
+                    {teams.length === 0 ? "No rescue teams in your assigned scope" : "None"}
+                  </option>
                   {teams.map((t) => (
                     <option key={t.id} value={t.id}>
                       {t.name}
@@ -450,7 +505,7 @@ export function TaskCreateForm({
               </p>
             )}
 
-            <Button type="submit" disabled={submitting}>
+            <Button type="submit" disabled={submitting || missingRequiredScope}>
               {submitting ? "Creating task..." : "Create Task"}
             </Button>
           </form>

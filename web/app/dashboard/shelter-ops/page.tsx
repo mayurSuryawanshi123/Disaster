@@ -68,7 +68,11 @@ export default async function ShelterOpsPage() {
     .map((i) => ({ id: i.id, title: i.title, taluka_id: i.taluka_id }));
 
   const scopedTalukas = (talukas || [])
-    .filter((t) => isTalukaInCtxScope(ctx, t.id, t.district_id))
+    .filter(
+      (t) =>
+        isTalukaInCtxScope(ctx, t.id, t.district_id) ||
+        scopedShelters.some((s) => s.taluka_id === t.id)
+    )
     .map((t) => ({ id: t.id, name: t.name }));
 
   const shelterTasks = (tasks || [])

@@ -79,9 +79,6 @@ export default async function NewTaskPage({
       : Promise.resolve({ data: null }),
   ]);
 
-  const scopedTalukas = (talukas || []).filter((t) =>
-    isTalukaInCtxScope(ctx, t.id, t.district_id)
-  );
   const scopedShelters = (shelters || [])
     .filter((s) => {
       const d = (s.talukas as unknown as { district_id?: string } | null)?.district_id;
@@ -95,6 +92,15 @@ export default async function NewTaskPage({
       return isTeamInCtxScope(ctx, t.id, t.taluka_id, d);
     })
     .map((t) => ({ id: t.id, name: t.name, taluka_id: t.taluka_id }));
+
+  // Match SQL in_scope_taluka(): include talukas of any scoped shelters or rescue teams
+  const derivedTalukaIds = new Set<string>([
+    ...scopedShelters.map((s) => s.taluka_id),
+    ...scopedTeams.map((t) => t.taluka_id),
+  ]);
+  const scopedTalukas = (talukas || []).filter(
+    (t) => isTalukaInCtxScope(ctx, t.id, t.district_id) || derivedTalukaIds.has(t.id)
+  );
 
   const candidates = (profiles || []).map((p) => ({
     id: p.id,
