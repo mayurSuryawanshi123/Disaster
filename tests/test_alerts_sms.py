@@ -1049,3 +1049,64 @@ def test_13_marathi_rendering_and_preview_units(monkeypatch):
     finally:
         alerts_mod._supabase_client = orig_sb
 
+
+def test_14_send_to_all_users_includes_users_without_taluka(monkeypatch):
+    monkeypatch.setenv("ALERT_SMS_PROVIDER", "demo")
+    db = InMemorySupabase()
+    _seed_karvir_and_mulshi(db)
+    db.tables["profiles"] = [
+        {"id": "auth-1", "role": "authority", "taluka_id": None, "phone": "+919822000010", "preferred_language": "en", "alerts_enabled": True, "sms_alerts_enabled": True, "is_active": True},
+        {"id": "cit-karvir", "role": "citizen", "taluka_id": "taluka-karvir", "phone": "+919822000011", "preferred_language": "mr", "alerts_enabled": True, "sms_alerts_enabled": True, "is_active": True},
+        {"id": "shelt-none", "role": "shelter_manager", "taluka_id": None, "phone": "+919822000012", "preferred_language": "mr", "alerts_enabled": True, "sms_alerts_enabled": True, "is_active": True},
+        {"id": "vol-mulshi", "role": "volunteer", "taluka_id": "taluka-mulshi", "phone": "+919822000013", "preferred_language": "en", "alerts_enabled": False, "sms_alerts_enabled": True, "is_active": True},
+        {"id": "susp-1", "role": "citizen", "taluka_id": "taluka-karvir", "phone": "+919822000014", "preferred_language": "mr", "alerts_enabled": True, "sms_alerts_enabled": True, "is_active": False},
+    ]
+
+    orig_sb = alerts_mod._supabase_client
+    alerts_mod._supabase_client = db
+    try:
+        import jwt
+        auth_token = jwt.encode(
+            {"sub": "auth-1", "type": "internal_service", "exp": int((datetime.now(timezone.utc) + timedelta(minutes=5)).timestamp())},
+            os.environ["MFA_SECRET"],
+            algorithm="HS256",
+        )
+        client = TestClient(main_mod.app)
+
+        # Default (send_to_all=False) on Karvir reaches only auth-1 + cit-karvir (2)
+        p_scoped = client.post(
+            "/internal/alerts/preview",
+            headers={"X-Internal-Token": auth_token},
+            json={"disaster_type": "flood", "level": "critical", "taluka_ids": ["taluka-karvir"]},
+        )
+        assert p_scoped.status_code == 200
+        assert p_scoped.json()["total_in_app"] == 2
+
+        # With send_to_all=True, all 4 active users (including unassigned taluka & other roles) receive it; suspended stays excluded
+        p_all = client.post(
+            "/internal/alerts/preview",
+            headers={"X-Internal-Token": auth_token},
+            json={"disaster_type": "flood", "level": "critical", "taluka_ids": ["taluka-karvir"], "send_to_all": True},
+        )
+        assert p_all.status_code == 200
+        assert p_all.json()["total_in_app"] == 4
+
+        c_all = client.post(
+            "/internal/alerts/create",
+            headers={"X-Internal-Token": auth_token},
+            json={
+                "disaster_type": "flood",
+                "level": "high",
+                "taluka_ids": ["taluka-karvir"],
+                "valid_until": (datetime.now(timezone.utc) + timedelta(hours=6)).isoformat(),
+                "send_to_all": True,
+            },
+        )
+        assert c_all.status_code == 200
+        assert c_all.json()["stats"]["in_app_sent"] == 4
+        sent_uids = {n["user_id"] for n in db.tables["notifications"] if n["channel"] == "in_app"}
+        assert sent_uids == {"auth-1", "cit-karvir", "shelt-none", "vol-mulshi"}
+    finally:
+        alerts_mod._supabase_client = orig_sb
+
+

@@ -188,6 +188,7 @@ async def dispatch_alert_notifications(
     alert: Dict[str, Any],
     *,
     taluka_map: Optional[Dict[str, Dict[str, Any]]] = None,
+    include_all_users: bool = False,
 ) -> Dict[str, int]:
     """
     Create in_app notifications for all eligible recipients (recording each user's
@@ -218,10 +219,12 @@ async def dispatch_alert_notifications(
         uid = p.get("id")
         if not uid or uid in seen_ids:
             continue
+        if p.get("is_active") is False:
+            continue
         role = p.get("role") or "citizen"
         is_staff = role in ("authority", "admin")
         in_taluka = p.get("taluka_id") in taluka_set and bool(p.get("alerts_enabled", True))
-        if is_staff or in_taluka:
+        if include_all_users or is_staff or in_taluka:
             seen_ids.add(uid)
             recipients.append(p)
 
@@ -550,6 +553,7 @@ class AlertPreviewRequest(BaseModel):
     level: str
     taluka_ids: List[str] = Field(..., min_length=1)
     valid_until: Optional[str] = None
+    send_to_all: bool = False
 
 
 class AlertCreateRequest(BaseModel):
@@ -560,6 +564,7 @@ class AlertCreateRequest(BaseModel):
     custom_note: Optional[str] = Field(None, max_length=200)
     message: Optional[str] = Field(None, max_length=300)
     title: Optional[str] = Field(None, max_length=160)
+    send_to_all: bool = False
 
 
 class ProfileSettingsUpdateRequest(BaseModel):
@@ -619,21 +624,21 @@ async def internal_preview_alert(
 
     for p in profiles:
         uid = p.get("id")
-        if not uid:
+        if not uid or p.get("is_active") is False:
             continue
         role = p.get("role") or "citizen"
         tid = p.get("taluka_id")
         alerts_on = bool(p.get("alerts_enabled", True))
         sms_on = bool(p.get("sms_alerts_enabled", True))
 
-        if role in ("authority", "admin"):
+        if role in ("authority", "admin") or (payload.send_to_all and tid not in selected_set):
             if uid not in recipient_ids:
                 recipient_ids.add(uid)
                 staff_in_app += 1
             if is_critical and sms_on and uid not in sms_recipient_ids:
                 sms_recipient_ids.add(uid)
                 staff_sms += 1
-        elif tid in selected_set and alerts_on:
+        elif tid in selected_set and (alerts_on or payload.send_to_all):
             if uid not in recipient_ids:
                 recipient_ids.add(uid)
                 per_taluka[tid]["in_app_count"] += 1
@@ -731,7 +736,12 @@ async def internal_create_alert(
     if not alert:
         raise HTTPException(status_code=500, detail="Failed to create alert.")
 
-    stats = await dispatch_alert_notifications(supabase, alert, taluka_map=taluka_map)
+    stats = await dispatch_alert_notifications(
+        supabase,
+        alert,
+        taluka_map=taluka_map,
+        include_all_users=payload.send_to_all,
+    )
 
     supabase.table("audit_logs").insert(
         {
@@ -744,6 +754,7 @@ async def internal_create_alert(
                 "disaster_type": payload.disaster_type,
                 "level": payload.level,
                 "taluka_ids": alert["taluka_ids"],
+                "send_to_all": payload.send_to_all,
                 "has_custom_note": Boolean_note(clean_note),
                 "stats": stats,
             },

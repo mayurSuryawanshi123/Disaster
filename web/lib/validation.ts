@@ -66,6 +66,7 @@ export const alertPreviewSchema = z.object({
     .array(z.string().uuid())
     .min(1, "Select at least one taluka."),
   valid_until: z.string().optional(),
+  send_to_all: z.boolean().optional().default(false),
 });
 
 export const manualAlertSchema = z.object({
@@ -89,6 +90,7 @@ export const manualAlertSchema = z.object({
     .string()
     .refine((val) => !Number.isNaN(Date.parse(val)), "Invalid expiry timestamp."),
   title: z.string().trim().max(160).optional(),
+  send_to_all: z.boolean().optional().default(false),
 });
 
 export const GUEST_SOS_TYPES = [

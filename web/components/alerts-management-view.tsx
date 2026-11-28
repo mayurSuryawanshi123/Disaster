@@ -83,7 +83,10 @@ export function AlertsManagementView({
   const [alerts, setAlerts] = React.useState<AlertListItem[]>(initialAlerts);
   const [disasterType, setDisasterType] = React.useState<DisasterType>("flood");
   const [level, setLevel] = React.useState<AlertLevel>("critical");
-  const [selectedTalukas, setSelectedTalukas] = React.useState<string[]>([]);
+  const [sendToAllUsers, setSendToAllUsers] = React.useState(true);
+  const [selectedTalukas, setSelectedTalukas] = React.useState<string[]>(() =>
+    talukas.map((t) => t.id)
+  );
   const [customNote, setCustomNote] = React.useState("");
   const [validUntil, setValidUntil] = React.useState(defaultValidUntilInput);
   const [talukaSearch, setTalukaSearch] = React.useState("");
@@ -174,6 +177,7 @@ export function AlertsManagementView({
           level,
           taluka_ids: selectedTalukas,
           valid_until: validUntilIso,
+          send_to_all: sendToAllUsers,
         }),
       });
       const data = await res.json().catch(() => ({}));
@@ -205,6 +209,7 @@ export function AlertsManagementView({
       taluka_ids: selectedTalukas,
       custom_note: customNote,
       valid_until: validUntilIso,
+      send_to_all: sendToAllUsers,
     });
     if (!parsed.success) {
       setError(parsed.error.issues[0]?.message || "Invalid alert form values.");
@@ -344,6 +349,32 @@ export function AlertsManagementView({
                 </div>
               </div>
 
+              <div className="rounded-[6px] border border-blue-200 bg-blue-50/60 px-3 py-2.5">
+                <label className="flex items-start gap-2.5 cursor-pointer text-xs text-zinc-900">
+                  <input
+                    type="checkbox"
+                    checked={sendToAllUsers}
+                    onChange={(e) => {
+                      const next = e.target.checked;
+                      setSendToAllUsers(next);
+                      setPreview(null);
+                      if (next && selectedTalukas.length === 0) {
+                        setSelectedTalukas(talukas.map((t) => t.id));
+                      }
+                    }}
+                    className="mt-0.5 h-4 w-4 rounded border-zinc-300 text-zinc-900"
+                  />
+                  <span>
+                    <strong className="font-semibold">
+                      Broadcast notification to ALL active users (Review / Division-wide mode)
+                    </strong>
+                    <span className="block text-[11px] text-zinc-600">
+                      Sends to all roles (citizens, volunteers, officers, shelter &amp; rescue managers, authority, admin) including accounts without a Home Taluka set.
+                    </span>
+                  </span>
+                </label>
+              </div>
+
               <div className="space-y-2">
                 <div className="flex items-center justify-between gap-2">
                   <Label>Target Talukas ({selectedTalukas.length} selected)</Label>
@@ -362,6 +393,7 @@ export function AlertsManagementView({
                       type="button"
                       onClick={() => {
                         setSelectedTalukas([]);
+                        setSendToAllUsers(false);
                         setPreview(null);
                       }}
                       className="text-zinc-600 hover:text-zinc-900 underline underline-offset-2"
